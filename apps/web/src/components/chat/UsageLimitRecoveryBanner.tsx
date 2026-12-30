@@ -5,6 +5,7 @@ import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
   type RunId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
@@ -25,6 +26,7 @@ import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { copyAdminRequest } from "./ThreadErrorBanner";
 
 type RecoveryProps = {
+  threadId?: ThreadId;
   runId: RunId;
   errorCode: string | null;
   resetAt: string | null;
@@ -149,7 +151,14 @@ export function usageLimitRecoveryBannerItem(
   };
 }
 
-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+function RecoveryActions({
+  threadId,
+  runId,
+  resetAt,
+  recovery,
+  snoozedUntil,
+  onChange,
+}: RecoveryProps) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
 
@@ -165,6 +174,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
       toastManager.add({
         type: "error",
+        data: { copyThreadId: threadId ?? null },
         title: m(msg("Could not snooze thread")),
         description: m(msg("The reset time has passed. Retry the thread manually.")),
       });
@@ -182,6 +192,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     } catch (cause) {
       toastManager.add({
         type: "error",
+        data: { copyThreadId: threadId ?? null },
         title:
           action === "resume"
             ? m(msg("Could not change auto-resume"))

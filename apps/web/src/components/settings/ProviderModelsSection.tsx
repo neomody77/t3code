@@ -7,6 +7,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { isReasoningControl } from "@t3tools/client-runtime/model-traits";
+import { isDisallowedModelSlug } from "@t3tools/client-runtime/provider-clients";
 import { type CustomModelDefinition, normalizeCustomModelSlug } from "@t3tools/shared/model";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -212,6 +213,10 @@ export function ProviderModelsSection({
     const normalized = normalizeCustomModelSlug(input);
     if (!normalized) {
       setError(gt("Enter a model slug."));
+      return;
+    }
+    if (isDisallowedModelSlug(normalized)) {
+      setError(gt("That model is not supported in t3lite."));
       return;
     }
     if (models.some((model) => !model.isCustom && model.slug === normalized)) {

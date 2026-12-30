@@ -1,6 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { WorktreesSettingsPanel } from "../components/settings/WorktreesSettings";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_chat/settings/worktrees")({
-  component: WorktreesSettingsPanel,
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/general", replace: true });
+  },
 });

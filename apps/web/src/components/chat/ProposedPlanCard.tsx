@@ -74,6 +74,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: threadRef?.threadId ?? null },
           title: gt("Could not copy plan"),
           description:
             error instanceof Error ? error.message : gt("An error occurred while copying."),
@@ -109,6 +110,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: threadRef?.threadId ?? null },
           title: gt("Workspace path is unavailable"),
           description: gt("This thread does not have a workspace path to save into."),
         }),
@@ -157,6 +159,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef?.threadId ?? null },
             title: gt("Could not save plan"),
             description:
               error instanceof Error ? error.message : gt("An error occurred while saving."),

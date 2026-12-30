@@ -199,12 +199,17 @@ export function ArchivedThreadsPanel() {
 
   type ArchivedThread = (typeof archivedGroups)[number]["threads"][number];
 
-  const reportFailure = (result: AtomCommandResult<unknown, unknown> | null, title: string) => {
+  const reportFailure = (
+    thread: ArchivedThread,
+    result: AtomCommandResult<unknown, unknown> | null,
+    title: string,
+  ) => {
     if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     toastManager.add(
       stackedThreadToast({
         type: "error",
+        data: { copyThreadId: thread.id },
         title,
         description:
           error instanceof Error
@@ -233,6 +238,7 @@ export function ArchivedThreadsPanel() {
       setPendingKeys(new Set(pending));
     });
     reportFailure(
+      thread,
       result._tag === "Failure" ? result : result.value,
       m(ARCHIVE_ACTIONS.find((entry) => entry.action === action)!.failureTitle),
     );
@@ -258,7 +264,7 @@ export function ArchivedThreadsPanel() {
       if (clicked === "unarchive" || clicked === "delete")
         await handleThreadAction(clicked, thread);
     });
-    reportFailure(result, gt("Archived thread action failed"));
+    reportFailure(thread, result, gt("Archived thread action failed"));
   };
 
   const renderRow = (thread: ArchivedThread) => {

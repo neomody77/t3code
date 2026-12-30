@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedProjectKey, scopedProjectKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectCloneSnapshot, ScopedProjectRef } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
-
-import { environmentServerConfigsAtom } from "./server";
-import { sourceControlEnvironment } from "./sourceControl";
+import { Atom } from "effect/reactivity";
 
 const EMPTY_CLONES: ReadonlyArray<ProjectCloneSnapshot> = [];
 const EMPTY_CLONE_ATOM = Atom.make<ProjectCloneSnapshot | null>(null).pipe(
@@ -12,11 +9,9 @@ const EMPTY_CLONE_ATOM = Atom.make<ProjectCloneSnapshot | null>(null).pipe(
 );
 
 export const environmentProjectClonesAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): ReadonlyArray<ProjectCloneSnapshot> => {
-    if (!get(environmentServerConfigsAtom).has(environmentId)) return EMPTY_CLONES;
-    const result = get(sourceControlEnvironment.projectClones({ environmentId, input: {} }));
-    return AsyncResult.getOrElse(result, () => EMPTY_CLONES);
-  }).pipe(Atom.withLabel(`web-project-clones:${environmentId}`)),
+  Atom.make<ReadonlyArray<ProjectCloneSnapshot>>(EMPTY_CLONES).pipe(
+    Atom.withLabel(`project-clones-disabled:${environmentId}`),
+  ),
 );
 
 const projectCloneAtom = Atom.family((key: string) => {

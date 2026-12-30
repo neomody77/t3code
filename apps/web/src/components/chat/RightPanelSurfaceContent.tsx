@@ -14,6 +14,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
+import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -29,13 +30,6 @@ import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
 
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-);
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
 type RightPanelTerminalProps = Omit<
@@ -86,24 +80,15 @@ export function RightPanelSurfaceContent(props: {
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
+  readonly onBackToSubagents?: (() => void) | undefined;
+  readonly onOpenInMainView?:
+    | ((surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => void)
+    | undefined;
 }) {
   const { surface, threadRef, visible, onCloseSurface } = props;
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
-    case "preview":
-      return (
-        <Suspense fallback={null}>
-          <PreviewPanel
-            mode="embedded"
-            threadRef={threadRef}
-            tabId={surface.resourceId}
-            configuredUrls={props.configuredPreviewUrls}
-            visible={visible}
-            onSendAnnotation={props.onSendAnnotation}
-          />
-        </Suspense>
-      );
     case "terminal":
       return (
         <PersistentThreadTerminalPanel
@@ -112,18 +97,6 @@ export function RightPanelSurfaceContent(props: {
           threadRef={threadRef}
           surface={surface}
         />
-      );
-    case "diff":
-      return (
-        <Suspense fallback={null}>
-          <DiffPanel
-            key={scopedThreadKey(threadRef)}
-            mode="embedded"
-            composerDraftTarget={props.composerDraftTarget}
-            workspaceMutationId={props.workspaceRevision}
-            visible={visible}
-          />
-        </Suspense>
       );
     case "pull-request": {
       const pullRequest = props.pullRequest;
@@ -232,6 +205,8 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
+    case "subagents":
+      return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -241,6 +216,10 @@ export function RightPanelSurfaceContent(props: {
           surface={surface}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
+          onBackToSubagents={props.onBackToSubagents}
+          onOpenInMainView={
+            props.onOpenInMainView ? () => props.onOpenInMainView?.(surface) : undefined
+          }
         />
       );
     case "linked-thread":
@@ -252,22 +231,9 @@ export function RightPanelSurfaceContent(props: {
           visible={visible && props.activeSurfaceId === surface.id}
         />
       );
+    case "preview":
     case "device":
-      return (
-        <Suspense fallback={null}>
-          <DevicePanel
-            mode="embedded"
-            threadRef={threadRef}
-            key={surface.id}
-            surface={surface}
-            visible={visible}
-            onDismissSetup={() => {
-              props.onCloseSurface(surface);
-              useRightPanelStore.getState().show(threadRef);
-            }}
-          />
-        </Suspense>
-      );
+    case "diff":
     case "files":
     case "file": {
       const files = props.files;
@@ -298,7 +264,7 @@ export function RightPanelSurfaceContent(props: {
                 .getState()
                 .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
             }
-            folderTrail={surface.folderTrail}
+            folderTrail={"folderTrail" in surface ? surface.folderTrail : undefined}
             onPendingChange={files.onPendingChange}
             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
             workspaceMutationId={props.workspaceMutationId}

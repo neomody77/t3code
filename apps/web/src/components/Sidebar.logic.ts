@@ -1,3 +1,4 @@
+import { matchesThreadTagSearch, threadTagSearchQuery } from "@t3tools/client-runtime/thread-tags";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -574,14 +575,15 @@ export async function deleteSelectedThreadEntries<
   ) => Promise<AtomCommandResult<unknown, unknown> | null>;
 }) {
   const deletedThreadKeys = new Set<string>();
-  let firstFailure: AsyncResult.Failure<unknown, unknown> | null = null;
+  let firstFailure: { result: AsyncResult.Failure<unknown, unknown>; threadKey: string } | null =
+    null;
 
   for (const entry of input.entries) {
     const result = await input.delete(entry, deletedThreadKeys);
     if (result === null) continue;
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) break;
-      firstFailure ??= result;
+      firstFailure ??= { result, threadKey: entry.threadKey };
       continue;
     }
     deletedThreadKeys.add(entry.threadKey);
@@ -1143,6 +1145,7 @@ export function searchSidebarThreads<
   T extends ThreadSearchShell & {
     readonly environmentId: EnvironmentId;
     readonly id: ThreadId;
+    readonly source?: { readonly tags?: readonly string[] | undefined };
   },
 >(
   threads: readonly T[],
@@ -1150,6 +1153,14 @@ export function searchSidebarThreads<
   contentMatchKeys: ReadonlySet<string> = EMPTY_CONTENT_MATCH_KEYS,
   now = Date.now(),
 ): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
+  if (threadTagSearchQuery(query) !== null) {
+    return {
+      titleMatches: threads.filter((thread) =>
+        matchesThreadTagSearch(thread.source?.tags ?? [], query),
+      ),
+      contentMatches: [],
+    };
+  }
   const normalizedQuery = foldSearchQuery(query);
   if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
   const titleMatches = rankSearchItems(threads, (thread, options) =>

@@ -1,6 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
+import { isDisallowedModelSlug } from "@t3tools/client-runtime/provider-clients";
 import { type OrchestrationV2ProviderTurn, type RunAttemptId } from "@t3tools/contracts";
 import {
   deriveLatestThreadRun,
@@ -177,10 +178,42 @@ export function shouldOpenProactivePullRequest(
   return targetKey !== null && targetKey !== previousTargetKey;
 }
 
+export function shouldOpenProactiveSubagents(
+  previousSubagentsKey: string | null | undefined,
+  subagentsKey: string | null,
+): boolean {
+  return subagentsKey !== null && subagentsKey !== previousSubagentsKey;
+}
+
+export function resolveProactiveSubagentsOfferRevision(input: {
+  readonly previousSubagentsKey: string | null | undefined;
+  readonly nextSubagentsKey: string;
+  readonly activeSubagentsKey: string | null;
+  readonly panelIsOpen: boolean;
+  readonly observedUserActionRevision: number;
+  readonly currentUserActionRevision: number;
+}): number {
+  if (
+    input.previousSubagentsKey == null ||
+    input.panelIsOpen ||
+    input.activeSubagentsKey === null ||
+    input.nextSubagentsKey === input.previousSubagentsKey
+  ) {
+    return input.observedUserActionRevision;
+  }
+  const previousIds = new Set(input.previousSubagentsKey.split(",").filter((id) => id.length > 0));
+  const activeIds = new Set(input.activeSubagentsKey.split(",").filter((id) => id.length > 0));
+  const hasNewActiveId = input.nextSubagentsKey
+    .split(",")
+    .some((id) => id.length > 0 && !previousIds.has(id) && activeIds.has(id));
+  return hasNewActiveId ? input.currentUserActionRevision : input.observedUserActionRevision;
+}
+
 interface ProactivePanelObservation {
   threadKey: string;
   runningTurnId: RunId | null | undefined;
   targetKey: string | null | undefined;
+  subagentsKey: string | null | undefined;
   userActionTurnId: RunId | null;
   userActionRevision: number;
 }
@@ -196,6 +229,7 @@ export function observeProactivePanelUserChoice(
     threadKey: input.threadKey,
     runningTurnId: sameThread ? previous.runningTurnId : undefined,
     targetKey: sameThread ? previous.targetKey : undefined,
+    subagentsKey: sameThread ? previous.subagentsKey : undefined,
     userActionTurnId: input.runningTurnId ?? (sameThread ? previous.userActionTurnId : null),
     userActionRevision:
       !sameThread || newTurn ? input.userActionRevision : previous.userActionRevision,
@@ -521,19 +555,23 @@ export function resolveComposerProviderSelection(input: {
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
-  const selectedProviderEntry =
-    input.candidateInstanceIds
-      .map((candidate) =>
-        compatibleEntries.find(
-          (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
-        ),
-      )
-      .find((entry) => entry !== undefined) ??
-    resolveSelectableProviderInstanceEntry(
-      compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
-      undefined,
-    ) ??
-    resolveSelectableProviderInstanceEntry(compatibleEntries, undefined);
+  const requestedUnavailable =
+    requestedInstanceId != null &&
+    !input.entries.some((entry) => entry.instanceId === requestedInstanceId);
+  const selectedProviderEntry = requestedUnavailable
+    ? undefined
+    : (input.candidateInstanceIds
+        .map((candidate) =>
+          compatibleEntries.find(
+            (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
+          ),
+        )
+        .find((entry) => entry !== undefined) ??
+      resolveSelectableProviderInstanceEntry(
+        compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
+        undefined,
+      ) ??
+      resolveSelectableProviderInstanceEntry(compatibleEntries, undefined));
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
     : input.lockedProvider
@@ -556,7 +594,10 @@ export function getAntigravitySendBlockReason(
   model: string,
   resolve: MessageResolver = m,
 ): string | null {
-  if (provider?.driver !== "antigravity") return null;
+  if (isDisallowedModelSlug(model)) {
+    return resolve(msg("That Antigravity model is no longer available. Choose another model."));
+  }
+  if (!provider || provider.driver !== "antigravity") return null;
   if (!provider.installed) {
     return resolve(msg("Install Antigravity in provider settings before sending."));
   }
@@ -1015,6 +1056,8 @@ export async function waitForRevertedMessage(
 }
 
 export interface LocalDispatchSnapshot {
+  composerMessageId: MessageId | null;
+  dispatchAccepted: boolean;
   startedAt: string;
   preparingWorktree: boolean;
   submissionIntent: ComposerSubmissionIntent;
@@ -1027,11 +1070,27 @@ export interface LocalDispatchSnapshot {
   runtimeUpdatedAt: string | null;
 }
 
+// A dispatch receipt releases the composer. Keep the snapshot for the timeline and
+// interrupt controls until the run or message appears in the projection.
+export function acceptComposerDispatch(
+  snapshot: LocalDispatchSnapshot | null,
+  messageId: MessageId,
+) {
+  return snapshot?.composerMessageId === messageId
+    ? { ...snapshot, dispatchAccepted: true }
+    : snapshot;
+}
+
+export function isComposerDispatchBusy(snapshot: LocalDispatchSnapshot | null) {
+  return snapshot !== null && !snapshot.dispatchAccepted;
+}
+
 export function createLocalDispatchSnapshot(
   activeThread: Thread | undefined,
   options?: {
     environmentId?: EnvironmentId;
     preparingWorktree?: boolean;
+    composerMessageId?: MessageId;
     latestUserMessageId?: ChatMessage["id"] | null;
     submissionIntent?: ComposerSubmissionIntent;
   },
@@ -1043,6 +1102,8 @@ export function createLocalDispatchSnapshot(
     startedAt: new Date(
       environmentId === undefined ? Date.now() : toServerClock(environmentId, Date.now()),
     ).toISOString(),
+    composerMessageId: options?.composerMessageId ?? null,
+    dispatchAccepted: false,
     preparingWorktree: Boolean(options?.preparingWorktree),
     submissionIntent: options?.submissionIntent ?? "foreground",
     latestUserMessageId: options?.latestUserMessageId ?? null,
@@ -1721,4 +1782,76 @@ export function isThreadEnvironmentLocked(input: {
   readonly activeProviderThreadId: ProviderThreadId | null;
 }): boolean {
   return input.messageCount > 0 || input.hasRuntime || input.activeProviderThreadId !== null;
+}
+
+// Only a complete, single user turn is conclusive. Tools and other results may
+// have no assistant message, and the quiet projection omits streamed text.
+export function completedWithoutOutput(projection: ThreadStructure, runId: RunId): boolean {
+  const run = projection.runs.at(-1);
+  if (
+    run?.id !== runId ||
+    run.status !== "completed" ||
+    !run.completedAt ||
+    run.checkpointId ||
+    run.contextHandoffId ||
+    run.sourcePlanRef ||
+    run.delegatedTaskId ||
+    run.restartContinuationOfRunId ||
+    run.manualContinuationOfRunId ||
+    run.usageLimitContinuationOfRunId
+  )
+    return false;
+
+  const message = projection.messages.at(-1);
+  const item = projection.turnItems.at(-1);
+  if (
+    message?.id !== run.userMessageId ||
+    message.runId !== runId ||
+    message.role !== "user" ||
+    message.createdBy !== "user" ||
+    !["web", "mobile"].includes(message.creationSource) ||
+    message.streaming ||
+    message.notification ||
+    message.scheduledTaskId ||
+    message.senderThreadId ||
+    message.linkedSender ||
+    message.idleCompaction ||
+    message.workflowScript ||
+    message.delegatedCompletion ||
+    !message.text.trim() ||
+    message.text.trimStart().startsWith("/") ||
+    item?.type !== "user_message" ||
+    item.messageId !== message.id ||
+    item.runId !== runId ||
+    item.inputIntent !== "turn_start" ||
+    item.status !== "completed" ||
+    projection.visibleTurnItems.at(-1)?.item.id !== item.id
+  )
+    return false;
+
+  const attempt = projection.attempts.findLast((a) => a.id === run.activeAttemptId);
+  const turn = projection.providerTurns.findLast((t) => t.id === attempt?.providerTurnId);
+  const root = projection.nodes.findLast((n) => n.runId === runId);
+  return (
+    attempt?.runId === runId &&
+    attempt.reason === "initial" &&
+    attempt.status === "completed" &&
+    turn?.runAttemptId === attempt.id &&
+    turn.status === "completed" &&
+    root?.id === run.rootNodeId &&
+    root.kind === "root_turn" &&
+    root.status === "completed" &&
+    !projection.nodes.some((n) => n.runId === runId && n.id !== root.id) &&
+    !projection.messages.some((m) => m.runId === runId && m.id !== message.id) &&
+    !projection.turnItems.some((i) => i.runId === runId && i.id !== item.id) &&
+    !projection.visibleTurnItems.some(
+      (row) => row.item.runId === runId && row.item.id !== item.id,
+    ) &&
+    !projection.runtimeRequests.some(
+      (request) => request.providerTurnId === turn.id || request.nodeId === root.id,
+    ) &&
+    !projection.plans.some((plan) => plan.runId === runId) &&
+    !projection.checkpoints.some((checkpoint) => checkpoint.runId === runId) &&
+    !projection.subagents.some((agent) => agent.runId === runId)
+  );
 }

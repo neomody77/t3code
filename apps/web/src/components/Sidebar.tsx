@@ -10,7 +10,20 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
+import { exportThreadArchive } from "../lib/exportThread";
 import { requestCustomSnooze } from "./CustomSnoozeDialog";
+import { openThreadLabelsDialog } from "./ThreadLabelsDialog";
+import { SidebarLabelFilters } from "./sidebar/SidebarLabelFilters";
+import {
+  buildEnvironmentLabelCatalog,
+  buildThreadLabelMenuChoices,
+  knownThreadTags,
+  normalizeFolderTags,
+  partitionThreadsByLabelFolders,
+  summarizeThreadLabels,
+  threadTagSearchQuery,
+  type EnvironmentLabelCatalogEntry,
+} from "@t3tools/client-runtime/thread-tags";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -58,6 +71,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   type ContextMenuSource,
   ProjectId,
   type ScopedThreadRef,
@@ -79,6 +93,7 @@ import {
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -156,11 +171,12 @@ import {
   useQuietThreadShells,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
-import { primaryServerKeybindingsAtom } from "../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
+import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -268,11 +284,17 @@ import {
 } from "../composerDraftStore";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
+  LabelFolderThreadRow,
   SidebarSearchResultRow,
   SortableThreadRow,
   type SidebarProviderEntry,
   type SidebarSweepAction,
 } from "./sidebar/SidebarThreadRow";
+import {
+  parseSidebarLabelFolderDropId,
+  SidebarLabelFolderHeader,
+  sidebarLabelFolderRowId,
+} from "./sidebar/SidebarLabelFolderHeader";
 import {
   draftTerminalLabel,
   SidebarDraftBlock,
@@ -341,12 +363,14 @@ const sidebarProviderEntriesAtom = Atom.make((get) => {
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
+const EMPTY_STRING_ARRAY: readonly string[] = [];
 
 const SETTLED_TAIL_INITIAL_COUNT = 10;
 const SETTLED_TAIL_PAGE_COUNT = 25;
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const EXPANDED_LABEL_FOLDERS_KEY = "t3code:sidebar:expanded-label-folders";
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -372,6 +396,7 @@ interface SidebarThreadPartitionInput {
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
   readonly sortActiveBySend: boolean;
+  readonly folderTagsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<string>>;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -482,6 +507,16 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
+  const [expandedLabelFolders, setExpandedLabelFolders] = useLocalStorage(
+    EXPANDED_LABEL_FOLDERS_KEY,
+    EMPTY_STRING_ARRAY,
+    Schema.Array(Schema.String),
+  );
+  const folderTagsByEnvironment = new Map<EnvironmentId, ReadonlySet<string>>();
+  for (const [environmentId, config] of serverConfigs) {
+    const normalized = normalizeFolderTags(config.settings.folderThreadTags);
+    if (normalized.size > 0) folderTagsByEnvironment.set(environmentId, normalized);
+  }
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -504,11 +539,19 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend: folderGroups !== null,
+    folderTagsByEnvironment,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const {
+    pinnedThreads,
+    activeThreads,
+    workingThreads,
+    snoozedThreads,
+    settledThreads,
+    labelFolderGroups,
+    foldedThreads,
+  } = partition;
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
@@ -561,15 +604,49 @@ function useSidebarThreads(input: {
               : EMPTY_THREADS,
           };
         });
-  const orderedThreads = [
+  const expandedLabelFolderSet = new Set(expandedLabelFolders);
+  let revealedRouteInCollapsedFolder = false;
+  const labelFolders = labelFolderGroups.map((group) => {
+    const collapsed = !expandedLabelFolderSet.has(group.tag);
+    let visibleThreads: readonly EnvironmentThreadShell[] = group.threads;
+    let hiddenThreads: readonly EnvironmentThreadShell[] = EMPTY_THREADS;
+    if (collapsed) {
+      const routeMatch =
+        !revealedRouteInCollapsedFolder && routeRowThreadKey !== null
+          ? group.threads.find((thread) => threadShellKey(thread) === routeRowThreadKey)
+          : undefined;
+      if (routeMatch !== undefined) {
+        revealedRouteInCollapsedFolder = true;
+        visibleThreads = [routeMatch];
+        hiddenThreads = group.threads.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
+      } else {
+        visibleThreads = EMPTY_THREADS;
+        hiddenThreads = group.threads;
+      }
+    }
+    return {
+      tag: group.tag,
+      totalCount: group.threads.length,
+      collapsed,
+      threads: visibleThreads,
+      hiddenThreads,
+    };
+  });
+  const orderedThreadMap = new Map<string, EnvironmentThreadShell>();
+  for (const thread of [
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
       : projectFolders.flatMap((folder) => folder.threads)),
+    ...labelFolders.flatMap((folder) => folder.threads),
     ...visibleWorkingThreads,
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
-  ];
+  ]) {
+    const key = threadShellKey(thread);
+    if (!orderedThreadMap.has(key)) orderedThreadMap.set(key, thread);
+  }
+  const orderedThreads = [...orderedThreadMap.values()];
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
     [pinnedThreads, "pinned"],
@@ -587,6 +664,7 @@ function useSidebarThreads(input: {
     searchableThreads: [
       ...pinnedThreads,
       ...activeThreads,
+      ...foldedThreads,
       ...workingThreads,
       ...snoozedThreads,
       ...settledThreads,
@@ -611,11 +689,19 @@ function useSidebarThreads(input: {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
     },
+    labelFolders,
+    expandedLabelFolders,
+    folderTagsByEnvironment,
+    toggleLabelFolder: (tag: string) => {
+      setExpandedLabelFolders((current) =>
+        current.includes(tag) ? current.filter((item) => item !== tag) : [...current, tag],
+      );
+    },
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
-    threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
+    threadByKey: orderedThreadMap,
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
     snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
@@ -642,12 +728,14 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     optimisticDrop,
     workingShelfEnabled,
     sortActiveBySend,
+    folderTagsByEnvironment,
   } = input;
   const preciseNow = new Date().toISOString();
   const visible = filterSidebarV2VisibleThreads(threads, scopedProjectKeys, delegatedUnderParent);
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
   const pinned: EnvironmentThreadShell[] = [];
   const active: EnvironmentThreadShell[] = [];
+  const foldedPool: EnvironmentThreadShell[] = [];
   const working: EnvironmentThreadShell[] = [];
   const inbox = (thread: EnvironmentThreadShell, manuallyMoved = false) =>
     workingShelfEnabled &&
@@ -687,23 +775,39 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         settled: configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
       });
-      (section === "snoozed"
-        ? snoozed
-        : section === "settled"
-          ? settled
-          : section === "pinned"
-            ? pinned
-            : inbox(thread)
-      ).push(thread);
+      if (section === "snoozed") {
+        snoozed.push(thread);
+      } else if (section === "settled") {
+        settled.push(thread);
+      } else if (section === "pinned") {
+        pinned.push(thread);
+      } else {
+        const envFolders = folderTagsByEnvironment.get(thread.environmentId);
+        const tags = thread.source.tags ?? [];
+        if (envFolders && envFolders.size > 0 && tags.some((tag) => envFolders.has(tag))) {
+          foldedPool.push(thread);
+        } else {
+          inbox(thread).push(thread);
+        }
+      }
     }
   }
   // Availability gates dragging only; sorting must stay consistent across clients.
   const sortedPinned = sortPinnedThreadsForSidebar(pinned);
-  const sortedActive = sortActiveBySend
-    ? sortWorkingThreadsBySend(active)
-    : workingShelfEnabled
-      ? sortInboxThreadsByReturn(active, inboxObservation.returnedAt)
-      : sortThreadsForSidebar(active);
+  const sortActiveList = (list: readonly EnvironmentThreadShell[]) =>
+    sortActiveBySend
+      ? sortWorkingThreadsBySend(list)
+      : workingShelfEnabled
+        ? sortInboxThreadsByReturn(list, inboxObservation.returnedAt)
+        : sortThreadsForSidebar(list);
+  const sortedActive = sortActiveList(active);
+  const sortedFolded = sortActiveList(foldedPool);
+  const labelFolderGroups = partitionThreadsByLabelFolders({
+    threads: sortedFolded,
+    getEnvironmentId: (thread) => thread.environmentId,
+    getTags: (thread) => thread.source.tags ?? [],
+    folderTagsByEnvironment,
+  }).folders;
   return {
     pinnedThreads:
       optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
@@ -730,6 +834,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         firstValidTimestampMs(right.snoozedUntil ?? null),
     ),
     settledThreads: sortSettledThreads(settled),
+    labelFolderGroups,
+    foldedThreads: sortedFolded,
     visibleThreads: visible,
     snoozeNow: preciseNow,
   };
@@ -962,30 +1068,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
   });
+  const setThreadTag = useOrchestrationCommand(threadEnvironment.setTag, {
+    reportFailure: false,
+  });
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
-  const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
-    onError: (error) => {
+  const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{
+    path: string;
+    threadId?: ThreadId;
+  }>({
+    onError: (error, { threadId }) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: threadId ?? null },
           title: gt("Failed to copy path"),
           description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
         }),
       );
     },
   });
-  const { copyToClipboard: copyBranchToClipboard } = useCopyToClipboard<{ branch: string }>({
+  const { copyToClipboard: copyBranchToClipboard } = useCopyToClipboard<{
+    branch: string;
+    threadId?: ThreadId;
+  }>({
     target: {
       target: "branch name",
       unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
       failureMessage: msg("Failed to copy branch name to the clipboard."),
     },
-    onError: (error) => {
+    onError: (error, { threadId }) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: threadId ?? null },
           title: gt("Failed to copy branch"),
           description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
         }),
@@ -993,10 +1113,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   });
   const { copyToClipboard: copyThreadIdToClipboard } = useCopyToClipboard<{ threadId: ThreadId }>({
-    onError: (error) => {
+    onError: (error, { threadId }) => {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: threadId ?? null },
           title: gt("Failed to copy thread ID"),
           description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
         }),
@@ -1040,6 +1161,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
@@ -1071,6 +1193,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly occurredAt: string;
     readonly activationY: number | null;
     readonly targetSection: SidebarSection | null;
+    readonly targetLabelFolder: string | null;
     readonly contextDrag: boolean;
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
@@ -1204,7 +1327,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
-    threadSearchQuery,
+    threadTagSearchQuery(threadSearchQuery) === null ? threadSearchQuery : "",
     scopedProjectGroups.length === 0
       ? {}
       : { projectIds: scopedProjectRefs.map((projectRef) => projectRef.projectId) },
@@ -1352,6 +1475,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     projectFolders,
     toggleProjectFolder,
+    labelFolders,
+    expandedLabelFolders,
+    folderTagsByEnvironment,
+    toggleLabelFolder,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
@@ -1548,11 +1675,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape" && isSearchingThreads) {
-      event.preventDefault();
-      event.stopPropagation();
-      clearThreadSearch();
-      return;
+    if (event.key === "Escape") {
+      if (isSearchingThreads) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearThreadSearch();
+        return;
+      }
+      if (searchOpen) {
+        event.preventDefault();
+        event.stopPropagation();
+        setSearchOpen(false);
+        return;
+      }
     }
     if (threadSearchResults.length === 0) return;
     if (event.key === "ArrowDown") {
@@ -1600,6 +1735,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef.threadId },
             title: gt("Failed to rename thread"),
             description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
           }),
@@ -1675,6 +1811,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           toastManager.add(
             stackedThreadToast({
               type: "error",
+              data: { copyThreadId: threadRef.threadId },
               title: gt("Failed to settle thread"),
               description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
             }),
@@ -1715,6 +1852,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef.threadId },
             title: gt("Failed to un-settle thread"),
             description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
           }),
@@ -1730,6 +1868,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef.threadId },
             title: gt("Failed to wake thread"),
             description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
           }),
@@ -1778,6 +1917,168 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders !== null ||
     dragState?.contextDrag === true ||
     dragState?.activeSection === "working";
+  const handleLabelFolderContextMenu = useStableCallback(
+    (tag: string, position: { x: number; y: number }, source: ContextMenuSource) => {
+      const api = readLocalApi();
+      if (!api) return;
+      void (async () => {
+        const writableEnvs = [...serverConfigs.entries()].filter(([environmentId]) =>
+          readEnvironmentScope(environmentId, AuthSettingsWriteScope),
+        );
+        const canUnfold = writableEnvs.some(([, config]) =>
+          (config.settings.folderThreadTags ?? []).includes(tag),
+        );
+        const canHide = writableEnvs.length > 0;
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              {
+                id: "filter",
+                label: gt("Filter by #{label}", { label: tag }),
+                icon: "hash",
+              },
+              {
+                id: "unfold",
+                label: gt("Show in Active list"),
+                icon: "folder",
+                disabled: !canUnfold,
+              },
+              {
+                id: "hide",
+                label: gt("Hide threads with #{label}", { label: tag }),
+                disabled: !canHide,
+                separatorBefore: true,
+              },
+            ],
+            position,
+            source,
+          ),
+        );
+        if (clicked._tag === "Failure" || clicked.value === null) return;
+        if (clicked.value === "filter") {
+          setThreadSearchQuery(`#${tag}`);
+          return;
+        }
+        if (clicked.value === "unfold") {
+          for (const [environmentId, config] of writableEnvs) {
+            const currentFolders = config.settings.folderThreadTags ?? [];
+            if (!currentFolders.includes(tag)) continue;
+            const result = await updateServerSettings({
+              environmentId,
+              input: {
+                patch: { folderThreadTags: currentFolders.filter((item) => item !== tag) },
+              },
+            });
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              toastManager.add({
+                type: "error",
+                title: gt("Could not update folder"),
+                description:
+                  thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                  gt("An error occurred."),
+              });
+            }
+          }
+          return;
+        }
+        if (clicked.value === "hide") {
+          for (const [environmentId, config] of writableEnvs) {
+            const nextHidden = [...new Set([...config.settings.hiddenThreadTags, tag])];
+            const result = await updateServerSettings({
+              environmentId,
+              input: {
+                patch: { hideTaggedThreads: true, hiddenThreadTags: nextHidden },
+              },
+            });
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              toastManager.add({
+                type: "error",
+                title: gt("Could not update label filters"),
+                description:
+                  thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                  gt("An error occurred."),
+              });
+            }
+          }
+        }
+      })();
+    },
+  );
+  const labelSummaries = summarizeThreadLabels({
+    threads: searchableThreads.map((thread) => ({
+      environmentId: thread.environmentId,
+      tags: thread.source.tags ?? [],
+    })),
+    folderTagsByEnvironment,
+  });
+  const envLabelCatalogByEnv = useMemo(() => {
+    const envIds = new Set<EnvironmentId>();
+    for (const thread of searchableThreads) envIds.add(thread.environmentId);
+    for (const envId of folderTagsByEnvironment.keys()) envIds.add(envId);
+    const entries = searchableThreads.map((thread) => ({
+      environmentId: thread.environmentId,
+      tags: thread.source.tags ?? [],
+    }));
+    const map = new Map<EnvironmentId, readonly EnvironmentLabelCatalogEntry[]>();
+    for (const envId of envIds) {
+      map.set(
+        envId,
+        buildEnvironmentLabelCatalog({
+          knownTags: knownThreadTags(entries, envId),
+          folderTags: folderTagsByEnvironment.get(envId) ?? new Set(),
+        }),
+      );
+    }
+    return map;
+  }, [searchableThreads, folderTagsByEnvironment]);
+  const handleToggleThreadLabel = useStableCallback(
+    (threadRef: ScopedThreadRef, tag: string, tagged: boolean) => {
+      if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
+      void (async () => {
+        const result = await setThreadTag({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, tag, tagged },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              data: { copyThreadId: threadRef.threadId },
+              title: gt("Failed to update label"),
+              description:
+                thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                gt("An error occurred."),
+            }),
+          );
+          return;
+        }
+        if (
+          result._tag === "Success" &&
+          folderTagsByEnvironment.get(threadRef.environmentId)?.has(tag)
+        ) {
+          toastManager.add({
+            type: "info",
+            title: tagged
+              ? gt('Moved to "{folder}"', { folder: tag })
+              : gt('Removed from "{folder}"', { folder: tag }),
+            actionProps: {
+              children: gt("Undo", { $context: "verb, undo folder label change" }),
+              onClick: () => {
+                void setThreadTag({
+                  environmentId: threadRef.environmentId,
+                  input: { threadId: threadRef.threadId, tag, tagged: !tagged },
+                });
+              },
+            },
+          });
+        }
+      })();
+    },
+  );
+  const activeFilterTag = threadSearchQuery.trim().startsWith("-#")
+    ? null
+    : threadTagSearchQuery(threadSearchQuery);
+
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
@@ -1933,6 +2234,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef.threadId },
             title: gt("Failed to pin thread"),
             description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
           }),
@@ -1948,6 +2250,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef.threadId },
             title: gt("Failed to unpin thread"),
             description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
           }),
@@ -1978,6 +2281,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeKey,
       activeSection,
       targetSection: activeSection,
+      targetLabelFolder: null,
       contextDrag: false,
       occurredAt: new Date().toISOString(),
       activationY:
@@ -1997,6 +2301,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
     if (
       !hasProjectFolders &&
+      labelFolders.length === 0 &&
       pinnedThreads.length +
         activeThreads.length +
         workingThreads.length +
@@ -2055,6 +2360,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectFolders
       ?.map((folder) => `${folder.group.projectKey}:${folder.threads.length}`)
       .join("\n") ?? "",
+    labelFolders.map((folder) => `${folder.tag}:${folder.threads.length}`).join("\n"),
     visibleDraftSessionCount,
     routeDraftIdForRows ?? "",
   ].join("\0");
@@ -2062,9 +2368,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     dragState === null && sidebarListItems.length + visibleDraftSessionCount > 0;
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
-  const shelfExpansionKey = [workingShelfExpanded, snoozedShelfExpanded, settledShelfExpanded].join(
-    ":",
-  );
+  const shelfExpansionKey = [
+    workingShelfExpanded,
+    snoozedShelfExpanded,
+    settledShelfExpanded,
+    expandedLabelFolders.join(","),
+  ].join(":");
   const previousShelfExpansionKeyRef = useRef(shelfExpansionKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
   useLayoutEffect(() => {
@@ -2075,13 +2384,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfExpansionKey]);
   const handleThreadDragOver = (event: DragOverEvent) => {
+    const labelFolder = event.over
+      ? parseSidebarLabelFolderDropId(String(event.over.id))
+      : null;
+    if (labelFolder !== null) {
+      setDragState((current) =>
+        current === null || current.activeKey !== String(event.active.id)
+          ? current
+          : { ...current, targetSection: null, targetLabelFolder: labelFolder },
+      );
+      return;
+    }
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
       : null;
     setDragState((current) =>
       current === null || current.activeKey !== String(event.active.id)
         ? current
-        : { ...current, targetSection: target?.section ?? null },
+        : { ...current, targetSection: target?.section ?? null, targetLabelFolder: null },
     );
   };
   const sortableIds = sidebarListItems.map(sidebarListItemId);
@@ -2117,6 +2437,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (source === undefined) return createSidebarCollisionDetection(() => false);
     return createSidebarCollisionDetection(
       (id) => {
+        if (parseSidebarLabelFolderDropId(id) !== null) {
+          return serverConfigs.has(source.environmentId);
+        }
         const target = resolveSidebarDropTarget(sidebarListItems, draggedThreadKey, id);
         if (target === null) return false;
         return (
@@ -2144,14 +2467,48 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   })();
   const handleThreadDragEnd = (event: DragEndEvent) => {
-    if (projectFolders !== null) return;
     const activeKey = String(event.active.id);
+    const activeThread = threadByKey.get(activeKey);
+    const dropFolderTag =
+      event.over !== null ? parseSidebarLabelFolderDropId(String(event.over.id)) : null;
+    if (dropFolderTag !== null && activeThread !== undefined) {
+      if (!checkThreadOperations([activeThread])) return;
+      const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+      const activeSection = sectionByThreadKey.get(activeKey);
+      void (async () => {
+        const result = await setThreadTag({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, tag: dropFolderTag, tagged: true },
+        });
+        if (result._tag === "Failure") {
+          if (!isAtomCommandInterrupted(result)) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                data: { copyThreadId: threadRef.threadId },
+                title: gt("Failed to move thread to folder"),
+                description:
+                  thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+                  gt("An error occurred."),
+              }),
+            );
+          }
+          return;
+        }
+        if (activeThread.pinnedAt != null) await unpinThread(threadRef);
+        if (activeThread.settledOverride === "settled" || activeSection === "settled") {
+          await unsettleThread(threadRef);
+        }
+        if (activeSection === "snoozed") await unsnoozeThread(threadRef);
+      })();
+      return;
+    }
+    if (projectFolders !== null) return;
     const activeSection = sectionByThreadKey.get(activeKey);
     const target =
       event.over === null
         ? null
         : resolveSidebarDropTarget(sidebarListItems, activeKey, String(event.over.id));
-    const activeThread = threadByKey.get(activeKey);
     if (activeSection === undefined || target === null || activeThread === undefined) return;
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     const plan = planSidebarThreadDrop({
@@ -2211,6 +2568,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const run = async (
         operation: Promise<AtomCommandResult<unknown, unknown>>,
         title: string,
+        copyThreadId = threadRef.threadId,
       ) => {
         const result = await operation;
         if (result._tag === "Success") return true;
@@ -2220,6 +2578,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           toastManager.add(
             stackedThreadToast({
               type: "error",
+              data: { copyThreadId },
               title,
               description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
             }),
@@ -2285,6 +2644,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             plan.kind === "move-active"
               ? gt("Failed to reorder active threads")
               : gt("Failed to reorder pinned threads"),
+            thread.id,
           ))
         )
           return;
@@ -2338,6 +2698,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           toastManager.add(
             stackedThreadToast({
               type: "error",
+              data: { copyThreadId: threadRef.threadId },
               title: gt("Failed to snooze thread"),
               description: thrownErrorMessage(outcome.error, m) ?? gt("An error occurred."),
             }),
@@ -2394,6 +2755,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         timestampFormat,
         selectedThreads[0]!.environmentId,
       );
+      const selectedEnvIds = new Set(selectedThreads.map((thread) => thread.environmentId));
+      const singleSelectedEnv = selectedEnvIds.size === 1;
+      const multiLabelMap = new Map<string, boolean>();
+      for (const envId of selectedEnvIds) {
+        for (const entry of envLabelCatalogByEnv.get(envId) ?? []) {
+          multiLabelMap.set(entry.tag, (multiLabelMap.get(entry.tag) ?? false) || entry.isFolder);
+        }
+      }
+      for (const thread of selectedThreads) {
+        for (const tag of thread.source.tags ?? []) {
+          if (!multiLabelMap.has(tag)) multiLabelMap.set(tag, false);
+        }
+      }
+      const multiLabelEntries = [...multiLabelMap.entries()]
+        .map(([tag, isFolder]) => ({ tag, isFolder }))
+        .sort((left, right) => {
+          if (left.isFolder !== right.isFolder) return left.isFolder ? -1 : 1;
+          return left.tag.localeCompare(right.tag, undefined, { sensitivity: "base" });
+        });
+      const canOperateAllSelected = canOperateThreads(selectedThreads);
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           [
@@ -2410,20 +2791,49 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   {
                     id: "snooze",
                     label: gt("Snooze ({count})", { count }),
-                    disabled: !canOperateThreads(selectedThreads),
+                    disabled: !canOperateAllSelected,
                     children: [
                       ...snoozePresets.map((preset) => ({
                         id: `snooze:${preset.id}`,
                         label: preset.label,
                         detail: preset.whenLabel,
-                        disabled: !canOperateThreads(selectedThreads),
+                        disabled: !canOperateAllSelected,
                       })),
                       {
                         id: "snooze:custom",
                         label: gt("Custom…"),
                         separatorBefore: snoozePresets.length > 0,
-                        disabled: !canOperateThreads(selectedThreads),
+                        disabled: !canOperateAllSelected,
                       },
+                    ],
+                  },
+                ]
+              : []),
+            ...(multiLabelEntries.length > 0 || singleSelectedEnv
+              ? [
+                  {
+                    id: "labels",
+                    label: gt("Labels ({count})", { count }),
+                    icon: "hash",
+                    children: [
+                      ...multiLabelEntries.map((entry) => ({
+                        id: `label-toggle:${entry.tag}`,
+                        label: entry.tag,
+                        icon: entry.isFolder ? "folder" : "hash",
+                        checked: selectedThreads.every((thread) =>
+                          (thread.source.tags ?? []).includes(entry.tag),
+                        ),
+                        disabled: !canOperateAllSelected,
+                      })),
+                      ...(singleSelectedEnv
+                        ? [
+                            {
+                              id: "labels:custom",
+                              label: gt("Custom…"),
+                              separatorBefore: multiLabelEntries.length > 0,
+                            },
+                          ]
+                        : []),
                     ],
                   },
                 ]
@@ -2465,7 +2875,82 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 })
               : selectedThreads;
       if (clicked.value === "settle" && actionTargets.length === 0) return;
-      if (clicked.value !== "mark-unread" && !checkThreadOperations(actionTargets)) return;
+      if (
+        clicked.value !== "mark-unread" &&
+        clicked.value !== "labels:custom" &&
+        !checkThreadOperations(actionTargets)
+      )
+        return;
+      if (clicked.value === "labels:custom") {
+        const first = selectedThreads[0];
+        if (first) openThreadLabelsDialog(scopeThreadRef(first.environmentId, first.id));
+        return;
+      }
+      if (clicked.value?.startsWith("label-toggle:")) {
+        const tag = clicked.value.slice("label-toggle:".length);
+        const allAssigned = selectedThreads.every((thread) =>
+          (thread.source.tags ?? []).includes(tag),
+        );
+        const nextTagged = !allAssigned;
+        const targets = selectedThreads.filter(
+          (thread) => (thread.source.tags ?? []).includes(tag) !== nextTagged,
+        );
+        clearSelection();
+        if (targets.length === 0) return;
+        const outcomes = await Promise.all(
+          targets.map(async (thread) => {
+            const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+            const result = await setThreadTag({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, tag, tagged: nextTagged },
+            });
+            return { threadRef, result };
+          }),
+        );
+        const updatedRefs = outcomes.flatMap(({ threadRef, result }) =>
+          result._tag === "Success" ? [threadRef] : [],
+        );
+        const failures = outcomes.flatMap(({ threadRef, result }) =>
+          result._tag === "Failure" && !isAtomCommandInterrupted(result)
+            ? [{ error: squashAtomCommandFailure(result), threadId: threadRef.threadId }]
+            : [],
+        );
+        if (failures.length > 0) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              data: { copyThreadId: failures[0]!.threadId },
+              title: gt("Failed to update labels"),
+              description: thrownErrorMessage(failures[0]!.error, m) ?? gt("An error occurred."),
+            }),
+          );
+        } else if (updatedRefs.length > 0) {
+          toastManager.add({
+            type: "info",
+            title: nextTagged
+              ? gt('Added "#{label}" to {count} threads', {
+                  label: tag,
+                  count: updatedRefs.length,
+                })
+              : gt('Removed "#{label}" from {count} threads', {
+                  label: tag,
+                  count: updatedRefs.length,
+                }),
+            actionProps: {
+              children: gt("Undo", { $context: "verb, undo batch label change" }),
+              onClick: () => {
+                for (const threadRef of updatedRefs) {
+                  void setThreadTag({
+                    environmentId: threadRef.environmentId,
+                    input: { threadId: threadRef.threadId, tag, tagged: !nextTagged },
+                  });
+                }
+              },
+            },
+          });
+        }
+        return;
+      }
       if (clicked.value?.startsWith("snooze:")) {
         const preset =
           clicked.value === "snooze:custom"
@@ -2489,15 +2974,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           const snoozedThreadRefs = outcomes.flatMap(({ outcome, threadRef }) =>
             outcome.status === "success" ? [threadRef] : [],
           );
-          const failures = outcomes.flatMap(({ outcome }) =>
-            outcome.status === "failure" ? [outcome.error] : [],
+          const failures = outcomes.flatMap(({ outcome, threadRef }) =>
+            outcome.status === "failure"
+              ? [{ error: outcome.error, threadId: threadRef.threadId }]
+              : [],
           );
 
           if (failures.length > 0) {
-            const firstError = failures[0];
+            const firstError = failures[0]!.error;
             toastManager.add(
               stackedThreadToast({
                 type: "error",
+                data: { copyThreadId: failures[0]!.threadId },
                 title:
                   snoozedThreadRefs.length > 0
                     ? gt(
@@ -2523,12 +3011,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         clearSelection();
         const toast = titleRegenerationToast(
           await Promise.all(
-            regeneratableTitleThreads.map((thread) =>
-              regenerateThreadTitle({
+            regeneratableTitleThreads.map(async (thread) => ({
+              threadId: thread.id,
+              result: await regenerateThreadTitle({
                 environmentId: thread.environmentId,
                 input: { threadId: thread.id },
               }),
-            ),
+            })),
           ),
         );
         if (toast) toastManager.add(toast);
@@ -2586,10 +3075,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         },
       });
       if (firstFailure !== null) {
-        const firstError = squashAtomCommandFailure(firstFailure);
+        const firstError = squashAtomCommandFailure(firstFailure.result);
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: parseScopedThreadKey(firstFailure.threadKey)?.threadId ?? null },
             title: gt("Failed to delete threads"),
             description: thrownErrorMessage(firstError, m) ?? gt("An error occurred."),
           }),
@@ -2744,6 +3234,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 titleRegeneration: configLoaded,
               },
               snoozePresets,
+              labelChoices: buildThreadLabelMenuChoices({
+                threadTags: thread.source.tags ?? [],
+                catalog: envLabelCatalogByEnv.get(thread.environmentId) ?? [],
+                folderTags: folderTagsByEnvironment.get(thread.environmentId),
+              }),
             }),
             position,
             source,
@@ -2751,6 +3246,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
         if (threadActionRequiresOperate(clicked.value) && !checkThreadOperations([thread])) return;
+        if (clicked.value?.startsWith("label-toggle:")) {
+          const tag = clicked.value.slice("label-toggle:".length);
+          const assigned = (thread.source.tags ?? []).includes(tag);
+          handleToggleThreadLabel(threadRef, tag, !assigned);
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -2765,6 +3266,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           return;
         }
         switch (clicked.value) {
+          case "labels":
+          case "labels:custom":
+            openThreadLabelsDialog(threadRef);
+            return;
           case "filter-by-project":
             if (threadProjectGroup) {
               setProjectScopeKeys(
@@ -2830,6 +3335,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
+                  data: { copyThreadId: threadRef.threadId },
                   title: gt("Could not turn thread into a project"),
                   description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
                 }),
@@ -2848,6 +3354,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
+                  data: { copyThreadId: threadRef.threadId },
                   title: gt("Failed to update auto-settle"),
                   description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
                 }),
@@ -2864,10 +3371,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "regenerate-title": {
             if (isRegeneratingTitle) return;
             const toast = titleRegenerationToast([
-              await regenerateThreadTitle({
-                environmentId: threadRef.environmentId,
-                input: { threadId: threadRef.threadId },
-              }),
+              {
+                threadId: threadRef.threadId,
+                result: await regenerateThreadTitle({
+                  environmentId: threadRef.environmentId,
+                  input: { threadId: threadRef.threadId },
+                }),
+              },
             ]);
             if (toast) toastManager.add(toast);
             return;
@@ -2875,22 +3385,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "mark-unread":
             markThreadUnread(threadRef);
             return;
+          case "export":
+            void exportThreadArchive(threadRef, thread.title);
+            return;
           case "copy-path":
             if (!threadWorkspacePath) {
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
+                  data: { copyThreadId: threadRef.threadId },
                   title: gt("Path unavailable"),
                   description: gt("This thread does not have a workspace path to copy."),
                 }),
               );
               return;
             }
-            copyPathToClipboard(threadWorkspacePath, { path: threadWorkspacePath });
+            copyPathToClipboard(threadWorkspacePath, {
+              path: threadWorkspacePath,
+              threadId: thread.id,
+            });
             return;
           case "copy-branch":
             if (thread.branch) {
-              copyBranchToClipboard(thread.branch, { branch: thread.branch });
+              copyBranchToClipboard(thread.branch, { branch: thread.branch, threadId: thread.id });
             }
             return;
           case "copy-thread":
@@ -2919,6 +3436,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
+                  data: { copyThreadId: threadRef.threadId },
                   title: didArchive
                     ? gt("Thread archived, but navigation failed")
                     : gt("Failed to archive thread"),
@@ -2948,6 +3466,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
+                  data: { copyThreadId: threadRef.threadId },
                   title: gt("Failed to delete thread"),
                   description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
                 }),
@@ -3068,9 +3587,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? shortcutLabelForCommand(keybindings, "chat.newLocal")
       : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const handleToggleSidebarSearch = () => {
+    if (searchOpen || isSearchingThreads) {
+      if (!isSearchingThreads) {
+        setSearchOpen(false);
+      } else {
+        threadSearchInputRef.current?.focus();
+      }
+      return;
+    }
+    setSearchOpen(true);
+    requestAnimationFrame(() => {
+      threadSearchInputRef.current?.focus();
+    });
+  };
+
   return (
     <SidebarFolderDrop>
-      <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarChromeHeader
+        isElectron={isElectron}
+        searchOpen={searchOpen || isSearchingThreads}
+        onToggleSearch={handleToggleSidebarSearch}
+      />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
@@ -3078,6 +3616,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
+              searchOpen={searchOpen}
+              onCloseSearch={() => setSearchOpen(false)}
+              labelFilters={
+                <SidebarLabelFilters
+                  environments={[...environmentLabelById].map(([environmentId, label]) => ({
+                    environmentId,
+                    label,
+                  }))}
+                  labels={labelSummaries}
+                  activeTag={activeFilterTag}
+                  onSelectTag={(tag) => setThreadSearchQuery(tag ? `#${tag}` : "")}
+                />
+              }
               projectScope={
                 <Combobox
                   items={projectScopeItems}
@@ -3611,6 +4162,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onUnsnooze={attemptUnsnooze}
                             onUnpin={attemptUnpin}
                             onAcknowledgeWoke={acknowledgeWoke}
+                            envLabelCatalog={envLabelCatalogByEnv.get(thread.environmentId)}
+                            onToggleLabel={handleToggleThreadLabel}
+                            onOpenLabels={openThreadLabelsDialog}
                             onFileDropThreads={handleThreadFileDrop}
                           />
                         );
@@ -3630,7 +4184,117 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onDraftContextMenu={handleDraftContextMenu}
                         />,
                       ];
+                      const renderLabelFolderThreadRow = (
+                        thread: EnvironmentThreadShell,
+                        folderTag: string,
+                      ) => {
+                        const threadKey = scopedThreadKey(
+                          scopeThreadRef(thread.environmentId, thread.id),
+                        );
+                        return (
+                          <LabelFolderThreadRow
+                            key={`label-folder:${folderTag}:${threadKey}`}
+                            thread={thread}
+                            variant={folderRowsMultiline ? "folder-multiline" : "folder"}
+                            navigationParent={sidebarLabelFolderRowId(folderTag)}
+                            variantAction="unfold"
+                            folderTag={folderTag}
+                            envLabelCatalog={envLabelCatalogByEnv.get(thread.environmentId)}
+                            onToggleLabel={handleToggleThreadLabel}
+                            onOpenLabels={openThreadLabelsDialog}
+                            settlementSupported={serverConfigs.has(thread.environmentId)}
+                            snoozeSupported={serverConfigs.has(thread.environmentId)}
+                            pinningSupported={serverConfigs.has(thread.environmentId)}
+                            isPinned={thread.pinnedAt != null}
+                            dropVerb={null}
+                            dragOverPinned={false}
+                            sweepAction={
+                              actionSweep?.keys.has(threadKey) ? actionSweep.action : null
+                            }
+                            snoozeWakeLabelText={null}
+                            wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+                            isActive={routeRowThreadKey === threadKey}
+                            revealRef={
+                              routeRowThreadKey === threadKey ? revealActiveRow : undefined
+                            }
+                            isRouteThread={routeThreadKey === threadKey}
+                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
+                            jumpLabel={
+                              showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null
+                            }
+                            environmentLabel={
+                              environmentLabelById.get(thread.environmentId) ?? null
+                            }
+                            environmentMachine={
+                              environmentMachineById.get(thread.environmentId) ?? "server"
+                            }
+                            project={
+                              projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
+                              null
+                            }
+                            projectDisplayName={
+                              projectDisplayNameByKey.get(
+                                `${thread.environmentId}:${thread.projectId}`,
+                              ) ?? null
+                            }
+                            providerEntryByInstanceId={
+                              providerEntriesByEnvironment.get(thread.environmentId) ??
+                              EMPTY_PROVIDER_ENTRIES
+                            }
+                            timestampFormat={timestampFormat}
+                            onThreadClick={handleThreadClick}
+                            onThreadActivate={navigateToThread}
+                            onStartRename={startThreadRename}
+                            onRenameTitleChange={setRenamingTitle}
+                            onCommitRename={commitThreadRename}
+                            onCancelRename={cancelThreadRename}
+                            isRenaming={renamingThreadKey === threadKey}
+                            renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
+                            onContextMenu={handleThreadContextMenu}
+                            onSettle={attemptSettle}
+                            onActionSweepStart={startActionSweep}
+                            onUnsettle={attemptUnsettle}
+                            onSnooze={attemptSnooze}
+                            onUnsnooze={attemptUnsnooze}
+                            onUnpin={attemptUnpin}
+                            onAcknowledgeWoke={acknowledgeWoke}
+                            onFileDropThreads={handleThreadFileDrop}
+                          />
+                        );
+                      };
+                      const pushLabelFolders = () => {
+                        if (labelFolders.length === 0) return;
+                        labelFolders.forEach((folder, folderIndex) => {
+                          items.push(
+                            <SidebarLabelFolderHeader
+                              key={`label-folder-header:${folder.tag}`}
+                              tag={folder.tag}
+                              totalCount={folder.totalCount}
+                              collapsed={folder.collapsed}
+                              hiddenThreads={folder.hiddenThreads}
+                              className={folderIndex === 0 ? "mt-auto" : undefined}
+                              isDropTarget={dragState?.targetLabelFolder === folder.tag}
+                              onToggle={toggleLabelFolder}
+                              onContextMenu={handleLabelFolderContextMenu}
+                            />,
+                          );
+                          for (const thread of folder.threads) {
+                            items.push(renderLabelFolderThreadRow(thread, folder.tag));
+                          }
+                        });
+                      };
+                      let labelFoldersRendered = false;
                       for (const item of sidebarListItems) {
+                        if (
+                          !labelFoldersRendered &&
+                          item.kind === "marker" &&
+                          (item.marker === "working-header" ||
+                            item.marker === "snoozed-header" ||
+                            item.marker === "settled-header")
+                        ) {
+                          labelFoldersRendered = true;
+                          pushLabelFolders();
+                        }
                         if (item.kind === "thread") {
                           // Folders draw active rows in their own place below.
                           if (projectFolders !== null && item.section === "active") continue;
@@ -3708,7 +4372,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarSectionHeader
                                 key="working-shelf-header"
                                 marker="working-header"
-                                className="mt-auto"
+                                className={cn(labelFolders.length === 0 && "mt-auto")}
                                 label={gt("Working", { $context: "sidebar section" })}
                                 count={workingThreads.length}
                                 toggle={{
@@ -3723,7 +4387,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <SidebarSectionHeader
                                 key="snoozed-shelf-header"
                                 marker="snoozed-header"
-                                className={cn(workingThreads.length === 0 && "mt-auto")}
+                                className={cn(
+                                  labelFolders.length === 0 &&
+                                    workingThreads.length === 0 &&
+                                    "mt-auto",
+                                )}
                                 label={gt("Snoozed", { $context: "sidebar section" })}
                                 count={snoozedThreads.length}
                                 toggle={{
@@ -3739,11 +4407,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 key="settled-shelf-header"
                                 marker="settled-header"
                                 className={cn(
-                                  workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
+                                  labelFolders.length === 0 &&
+                                    workingThreads.length + snoozedThreads.length === 0 &&
+                                    "mt-auto",
                                 )}
                                 label={gt("Settled", { $context: "sidebar section" })}
                                 count={settledCount}
-                                dragging={from !== null}
                                 isDropTarget={dragTargetSection === "settled"}
                                 toggle={{
                                   expanded: settledShelfExpanded,
@@ -3771,6 +4440,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             );
                             break;
                         }
+                      }
+                      if (!labelFoldersRendered) {
+                        pushLabelFolders();
                       }
                       return items;
                     })()}

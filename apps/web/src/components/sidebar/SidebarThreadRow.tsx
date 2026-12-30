@@ -1,3 +1,5 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
+import { ThreadTagBadges } from "../ThreadTagBadges";
 import { useAtomMount } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -49,17 +51,24 @@ import {
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
+  FolderIcon,
   GitBranchIcon,
+  HashIcon,
   MessageCircleQuestionIcon,
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
+  TagIcon,
   TerminalIcon,
   Undo2Icon,
   UserRoundIcon,
   XIcon,
 } from "lucide-react";
+import {
+  buildThreadLabelMenuChoices,
+  type EnvironmentLabelCatalogEntry,
+} from "@t3tools/client-runtime/thread-tags";
 import {
   memo,
   useRef,
@@ -470,6 +479,79 @@ function SnoozeMenuButton(props: {
   );
 }
 
+function LabelMenuButton(props: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  threadTags: readonly string[];
+  envLabelCatalog: readonly EnvironmentLabelCatalogEntry[];
+  onToggleLabel: (tag: string, tagged: boolean) => void;
+  onOpenCustom: () => void;
+}) {
+  const { open, onOpenChange, threadTags, envLabelCatalog, onToggleLabel, onOpenCustom } = props;
+  const gt = useGT();
+  const choices = open
+    ? buildThreadLabelMenuChoices({
+        threadTags,
+        catalog: envLabelCatalog,
+      })
+    : [];
+  return (
+    <Menu open={open} onOpenChange={onOpenChange}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt("Labels")}
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  className="inline-flex h-full cursor-pointer items-center gap-0.5 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                />
+              }
+            />
+          }
+        >
+          <TagIcon className="size-3" />
+        </TooltipTrigger>
+        <TooltipPopup>
+          <T>Labels</T>
+        </TooltipPopup>
+      </Tooltip>
+      <MenuPopup side="bottom" align="end" className="min-w-44">
+        {choices.map((choice) => {
+          const Icon = choice.isFolder ? FolderIcon : HashIcon;
+          return (
+            <MenuItem
+              key={choice.tag}
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggleLabel(choice.tag, !choice.assigned);
+              }}
+            >
+              <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate">{choice.tag}</span>
+              {choice.assigned ? (
+                <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
+              ) : null}
+            </MenuItem>
+          );
+        })}
+        {choices.length > 0 ? <MenuSeparator /> : null}
+        <MenuItem
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpenCustom();
+          }}
+        >
+          <T>Custom…</T>
+        </MenuItem>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
 type SortableThreadRowBag = Pick<
   ReturnType<typeof useSortable>,
   "listeners" | "setNodeRef" | "transform" | "transition" | "isDragging"
@@ -530,6 +612,18 @@ export function SortableThreadRow(
   // Keyed by variant so a card/slim switch remounts the row.
   return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
 }
+
+/** Row rendered inside a collapsible label folder without registering in SortableContext. */
+export function LabelFolderThreadRow(props: Omit<SidebarThreadRowProps, "sortable">) {
+  const liveThread = useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id));
+  const thread =
+    liveThread === null
+      ? props.thread
+      : props.thread.runtime !== null
+        ? asLaunchingThread(liveThread)
+        : liveThread;
+  return <SidebarThreadRow key={props.variant} {...props} thread={thread} />;
+}
 export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
 const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   pin: (
@@ -586,7 +680,9 @@ type SidebarThreadRowProps = {
   // "folder-multiline" adds the card's environment and PR line under it.
   variant: "card" | "slim" | "folder" | "folder-multiline";
   navigationParent?: string | undefined;
-  variantAction: SidebarSweepAction;
+  variantAction: SidebarSweepAction | "unfold";
+  folderTag?: string | null | undefined;
+  envLabelCatalog?: ReadonlyArray<EnvironmentLabelCatalogEntry> | undefined;
   settlementSupported: boolean;
   snoozeSupported: boolean;
   pinningSupported: boolean;
@@ -636,6 +732,8 @@ type SidebarThreadRowProps = {
   onUnsnooze: (threadRef: ScopedThreadRef) => void;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
+  onToggleLabel?: ((threadRef: ScopedThreadRef, tag: string, tagged: boolean) => void) | undefined;
+  onOpenLabels?: ((threadRef: ScopedThreadRef) => void) | undefined;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
 };
 
@@ -701,6 +799,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     onUnsettle,
     onUnsnooze,
     onUnpin,
+    onToggleLabel,
+    onOpenLabels,
     readOpensPullRequestsInRightPanel,
     renamingTitle,
     thread,
@@ -748,7 +848,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     thread.branchPullRequest,
   );
   const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
+    builtinGitEnabled &&
+    leaseLiveStatus &&
+    (thread.branch != null || thread.worktreePath !== null) &&
+    gitCwd !== null
       ? { environmentId: thread.environmentId, cwd: gitCwd }
       : null;
   const gitStatus = useEnvironmentQuery(
@@ -948,6 +1051,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const handleActionPointerDown = (event: ReactPointerEvent) => {
     if (!event.isPrimary || event.button !== 0) return;
     event.stopPropagation();
+    if (variantAction === "unfold") return;
     onActionSweepStart(threadRef, variantAction, event.nativeEvent);
   };
   const handleUnsettleClick = (event: ReactMouseEvent) => {
@@ -968,7 +1072,21 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
     onSnooze(threadRef, preset);
   };
+  const handleToggleLabel = (tag: string, tagged: boolean) => {
+    onToggleLabel?.(threadRef, tag, tagged);
+  };
+  const handleOpenLabels = () => {
+    onOpenLabels?.(threadRef);
+  };
+  const handleUnfoldClick = (event: ReactMouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (props.folderTag) {
+      onToggleLabel?.(threadRef, props.folderTag, false);
+    }
+  };
   const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
+  const [labelMenuOpenRaw, setLabelMenuOpen] = useState(false);
   // The React Compiler caches render results on their inputs, so a clock read
   // here would stay frozen until `thread` changes and a queued-turn gate would
   // never reopen. The gate's clock is state, reset with the thread.
@@ -996,10 +1114,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   }
   const showSnoozeButton =
     canOperateThread && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow });
+  const showLabelButton =
+    canOperateThread && onToggleLabel !== undefined && onOpenLabels !== undefined;
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
+  if (labelMenuOpenRaw && !showLabelButton) setLabelMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
+  const labelMenuOpen = labelMenuOpenRaw && showLabelButton;
+  const anyRowMenuOpen = snoozeMenuOpen || labelMenuOpen;
+  const jumpHintLabel = anyRowMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
     if (!url) return;
@@ -1369,6 +1492,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
               {draftIndicator}
               {title}
+              <ThreadTagBadges tags={thread.source.tags ?? []} />
               {multiline ? titleLineIcons : null}
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}
@@ -1444,7 +1568,33 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       </span>
                     )}
                   </span>
-                  {variantAction === "unsnooze" ? (
+                  {variantAction === "unfold" && props.folderTag ? (
+                    !canOperateThread || !onToggleLabel ? null : (
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              aria-label={gt('Remove from "{folder}"', {
+                                folder: props.folderTag,
+                              })}
+                              onClick={handleUnfoldClick}
+                              onPointerDown={handleActionPointerDown}
+                              className={cn(
+                                "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
+                                isWoke && "group-any-hover/sidebar-row:static",
+                              )}
+                            />
+                          }
+                        >
+                          <Undo2Icon className="mb-px size-3.5" />
+                        </TooltipTrigger>
+                        <TooltipPopup side="top">
+                          {gt('Remove from "{folder}"', { folder: props.folderTag })}
+                        </TooltipPopup>
+                      </Tooltip>
+                    )
+                  ) : variantAction === "unsnooze" ? (
                     !props.snoozeSupported ? null : (
                       <button
                         type="button"
@@ -1530,7 +1680,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         sortable?.isDragging && "relative z-20",
       )}
     >
-      <Tooltip disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging}>
+      <Tooltip disabled={isRenaming || anyRowMenuOpen || sortable?.isDragging}>
         <TooltipTrigger
           render={
             <div
@@ -1590,7 +1740,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         ? "pointer-events-auto"
                         : "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",
                       "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
-                      snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
+                      anyRowMenuOpen && "pointer-events-none absolute right-0 opacity-0",
                     )}
                   >
                     {topStatus ? (
@@ -1649,13 +1799,13 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                     )}
                   </span>
-                  {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
+                  {props.settlementSupported || showSnoozeButton || showLabelButton || hasUnsentDraft ? (
                     <span
                       className={cn(
                         // Mouse clicks leave Settle focused; focus-within would pin controls over
                         // the status label after the pointer leaves. Use focus-visible instead.
                         "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
-                        snoozeMenuOpen && "pointer-events-auto static opacity-100",
+                        anyRowMenuOpen && "pointer-events-auto static opacity-100",
                       )}
                     >
                       {hasUnsentDraft ? (
@@ -1676,6 +1826,16 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                             <T>Discard draft</T>
                           </TooltipPopup>
                         </Tooltip>
+                      ) : null}
+                      {showLabelButton ? (
+                        <LabelMenuButton
+                          open={labelMenuOpen}
+                          onOpenChange={setLabelMenuOpen}
+                          threadTags={thread.source.tags ?? []}
+                          envLabelCatalog={props.envLabelCatalog ?? []}
+                          onToggleLabel={handleToggleLabel}
+                          onOpenCustom={handleOpenLabels}
+                        />
                       ) : null}
                       {showSnoozeButton ? (
                         <SnoozeMenuButton
@@ -1716,6 +1876,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </div>
             <div className="mt-1 flex min-w-0 items-center gap-1.5">
               {title}
+              <ThreadTagBadges tags={thread.source.tags ?? []} />
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   <T>Regenerating title</T>
@@ -1794,7 +1955,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   };
   const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
   const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
+    builtinGitEnabled &&
+    leaseLiveStatus &&
+    (thread.branch != null || thread.worktreePath !== null) &&
+    gitCwd !== null
       ? { environmentId: thread.environmentId, cwd: gitCwd }
       : null;
   const gitStatus = useEnvironmentQuery(
@@ -1924,6 +2088,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                   </ActivityShimmerOverlay>
                 ) : null}
               </span>
+              <ThreadTagBadges tags={thread.source.tags ?? []} />
               <span id={`${props.resultId}-pr`} className="contents">
                 <ThreadSearchPullRequestNumber
                   thread={thread}

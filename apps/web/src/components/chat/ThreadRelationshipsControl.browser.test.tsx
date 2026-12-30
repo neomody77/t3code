@@ -176,6 +176,73 @@ it.each([
   }
 });
 
+it("keeps native task details open through completion and reopens them from previous agents", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const environmentId = EnvironmentId.make("local");
+  const finished = {
+    ...projection,
+    subagents: [
+      {
+        id: NodeId.make("agent"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        origin: "provider_native",
+        createdBy: "agent",
+        driver: "codex",
+        providerInstanceId: projection.thread.providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Inspect the change",
+        title: "Native check",
+        model: null,
+        status: "completed",
+        result: "All checks passed",
+        startedAt: null,
+        completedAt: projection.thread.updatedAt,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  };
+  state.projection = {
+    ...projection,
+    subagents: [
+      {
+        ...finished.subagents[0],
+        status: "running",
+        result: null,
+        completedAt: null,
+        progress: "In progress",
+      },
+    ],
+  };
+  const panel = () => (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />
+  );
+  await using screen = await render(panel());
+  await screen.getByRole("button", { name: /Native check/ }).click();
+  const task = page.getByRole("dialog");
+  await expect.element(task.getByText("In progress")).toBeVisible();
+  state.projection = finished;
+  await screen.rerender(panel());
+  await expect.element(task.getByText("All checks passed")).toBeVisible();
+  await task.getByRole("button", { name: "Close" }).click();
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await screen.getByRole("button", { name: /Native check/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("All checks passed")).toBeVisible();
+  await expect.element(dialog.getByText("Inspect the change")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
 it("opens an idle child beside the thread, and in its place with the modifier", async () => {
   setup();
   const projection = makeThreadProjectionFixture();

@@ -165,8 +165,8 @@ function PreviewPanelShellFrame(
         isInline
           ? maximized
             ? // Maximizing meets the sidebar border or window edge; omit the duplicate border.
-              "flex-1"
-            : "shrink-0 border-l border-border"
+              "flex-1 bg-background md:bg-sidebar"
+            : "shrink-0 border-l border-border bg-background md:border-l-0 md:bg-sidebar"
           : "w-full",
         collapsible &&
           "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",

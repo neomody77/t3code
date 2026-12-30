@@ -117,13 +117,17 @@ describe("deleteSelectedThreadEntries", () => {
     expect(deletedKeysAtLastEntry).toEqual([["two"]]);
     expect(outcome).toEqual({
       deletedThreadKeys: new Set(["two", "four"]),
-      firstFailure: failure,
+      firstFailure: { result: failure, threadKey: "one" },
     });
   });
 
   it.each([
     { firstResult: success, deletedThreadKeys: new Set(["one"]), firstFailure: null },
-    { firstResult: failure, deletedThreadKeys: new Set<string>(), firstFailure: failure },
+    {
+      firstResult: failure,
+      deletedThreadKeys: new Set<string>(),
+      firstFailure: { result: failure, threadKey: "one" },
+    },
   ])("stops on interruption and preserves earlier results %#", async (testCase) => {
     const attemptedThreadKeys: string[] = [];
     const outcome = await deleteSelectedThreadEntries({
@@ -403,6 +407,47 @@ describe("searchSidebarThreads", () => {
         threadSearchMatchKey({ environmentId: localEnvironmentId, threadId: ThreadId.make(id) }),
       ),
     );
+
+  it("filters exact labels without leaking title or message matches", () => {
+    const labeled = [
+      { ...threads[0]!, source: { tags: ["待验收", "Needs review"] } },
+      { ...threads[1]!, source: { tags: ["needs review"] } },
+      { ...threads[2]!, title: "#Needs review", source: { tags: [] } },
+    ];
+    expect(
+      searchSidebarThreads(labeled, " #Needs review ", contentKeys("thread-2", "thread-3"), now),
+    ).toEqual({
+      titleMatches: [labeled[0]],
+      contentMatches: [],
+    });
+    expect(searchSidebarThreads(labeled, "#", contentKeys("thread-1"), now)).toEqual({
+      titleMatches: [],
+      contentMatches: [],
+    });
+    expect(searchSidebarThreads(labeled, "", contentKeys("thread-1"), now)).toEqual({
+      titleMatches: [],
+      contentMatches: [],
+    });
+  });
+
+  it("excludes an exact label without restoring excluded message matches", () => {
+    const labeled = [
+      { ...threads[0]!, source: { tags: ["待验收", "Needs review"] } },
+      { ...threads[1]!, source: { tags: ["needs review"] } },
+      { ...threads[2]!, title: "-#Needs review", source: { tags: [] } },
+      threads[3]!,
+    ];
+    expect(searchSidebarThreads(labeled, " -#Needs review ", contentKeys("thread-1"), now)).toEqual(
+      {
+        titleMatches: labeled.slice(1),
+        contentMatches: [],
+      },
+    );
+    expect(searchSidebarThreads(labeled, "-#", contentKeys("thread-1"), now)).toEqual({
+      titleMatches: [],
+      contentMatches: [],
+    });
+  });
 
   it("ranks word matches by recent use, then lists message matches once", () => {
     expect(searchSidebarThreads(threads, "work", contentKeys("thread-1", "thread-2"), now)).toEqual(

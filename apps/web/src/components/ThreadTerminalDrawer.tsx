@@ -1098,6 +1098,7 @@ function TerminalSessionViewport({
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
+                  data: { copyThreadId: threadId },
                   title: m(msg("Unable to open link")),
                   description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
                 }),

@@ -314,6 +314,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: activeThreadRef?.threadId ?? null },
             title: m(msg("Could not open preview")),
             description: thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
           }),

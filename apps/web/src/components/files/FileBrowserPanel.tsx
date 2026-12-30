@@ -34,7 +34,10 @@ import {
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
 
+import { useAssetUrlIssuer } from "~/assets/assetUrls";
+import { useFilesystemReadAccess } from "~/state/filesystem";
 import { joinHostPath } from "./filePath";
+import { downloadSignedAttachment, fileTreeDownloadResource } from "./fileTreeDownload";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
@@ -184,6 +187,8 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
+  const { canReadFiles } = useFilesystemReadAccess(environmentId, messages);
+  const issueAssetUrl = useAssetUrlIssuer(environmentId);
   const {
     entries: directoryEntries,
     load,
@@ -242,12 +247,14 @@ export default function FileBrowserPanel({
         isDirectory: item.kind === "directory",
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+      const download = fileTreeDownloadResource({ ...fileTarget, canReadFiles });
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {
         const clicked = await api.contextMenu.show(
           [
             ...fileMenuItems,
+            ...(download ? [{ id: "download", label: gt("Download") }] : []),
             { id: "copy-mention", label: gt("Copy mention") },
             { id: "add-to-chat", label: gt("Add to chat") },
           ],
@@ -260,6 +267,19 @@ export default function FileBrowserPanel({
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
         if (isFileMenuAction) {
           await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
+          return;
+        }
+        if (clicked === "download" && download) {
+          try {
+            const url = await issueAssetUrl(download);
+            if (url) {
+              downloadSignedAttachment(url);
+              return;
+            }
+          } catch {
+            // Avoid exposing signed URLs or host details in errors.
+          }
+          toastManager.add({ type: "error", title: gt("Could not save file") });
           return;
         }
         if (clicked === "copy-mention") {

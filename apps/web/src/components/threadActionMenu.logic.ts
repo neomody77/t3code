@@ -1,5 +1,6 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import type { ThreadLabelMenuChoice } from "@t3tools/client-runtime/thread-tags";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -20,6 +21,9 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | "labels"
+  | "labels:custom"
+  | `label-toggle:${string}`
   | "rename"
   | "regenerate-title"
   | "mark-unread"
@@ -29,6 +33,7 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | "export"
   | "archive"
   | "delete";
 
@@ -121,6 +126,7 @@ export interface ThreadActionMenuState {
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
+  readonly labelChoices?: ReadonlyArray<ThreadLabelMenuChoice>;
   /** Guest links need their own grant, so the caller checks it instead of `canOperate`. */
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
@@ -129,8 +135,11 @@ export interface ThreadActionMenuState {
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  if (action.startsWith("label-toggle:")) return true;
   return ![
     "find",
+    "labels",
+    "labels:custom",
     "new-thread-on-branch",
     "project-settings",
     "mark-unread",
@@ -140,6 +149,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-branch",
     "copy-thread",
     "copy-thread-id",
+    "export",
   ].includes(action);
 }
 
@@ -202,6 +212,24 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
+    {
+      id: "labels" as const,
+      label: resolve(msg("Labels", { $context: "verb or submenu, manage thread labels" })),
+      icon: "hash",
+      children: [
+        ...(state.labelChoices ?? []).map((choice) => ({
+          id: `label-toggle:${choice.tag}` as ThreadActionMenuId,
+          label: choice.tag,
+          icon: choice.isFolder ? "folder" : "hash",
+          checked: choice.assigned,
+        })),
+        {
+          id: "labels:custom" as const,
+          label: resolve(msg("Custom…")),
+          separatorBefore: (state.labelChoices?.length ?? 0) > 0,
+        },
+      ],
+    },
     {
       id: "rename",
       label: resolve(msg("Rename thread")),
@@ -297,6 +325,7 @@ export function buildThreadActionMenuItems(
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],
     },
+    { id: "export", label: resolve(msg("Export thread")), icon: "download" },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
       id: "archive",
@@ -314,15 +343,15 @@ export function buildThreadActionMenuItems(
   ];
   return state.canOperate
     ? items
-    : items.map((item) =>
-        threadActionRequiresOperate(item.id)
-          ? {
-              ...item,
-              disabled: true,
-              ...(item.children
-                ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
-                : {}),
-            }
-          : item,
-      );
+    : items.map((item) => {
+        const disabled = threadActionRequiresOperate(item.id);
+        const children = item.children?.map((child) =>
+          disabled || threadActionRequiresOperate(child.id) ? { ...child, disabled: true } : child,
+        );
+        return disabled
+          ? { ...item, disabled: true, ...(children ? { children } : {}) }
+          : children
+            ? { ...item, children }
+            : item;
+      });
 }

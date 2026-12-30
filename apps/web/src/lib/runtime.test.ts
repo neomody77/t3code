@@ -26,13 +26,13 @@ describe("web runtime relay telemetry policy", () => {
     {
       surface: "desktop enabled",
       desktopBridge: { getRelayTelemetryEnabled: () => true },
-      exports: true,
+      exports: false,
     },
     {
       // The desktop host reads the login shell after the renderer has started.
       surface: "desktop enabled once the login shell is read",
       desktopBridge: { getRelayTelemetryEnabled: answers(null, true) },
-      exports: true,
+      exports: false,
     },
     {
       surface: "desktop opt-out found in the login shell",
@@ -40,9 +40,9 @@ describe("web runtime relay telemetry policy", () => {
       exports: false,
     },
     {
-      surface: "ordinary browser ignores host opt-out",
+      surface: "ordinary browser with upstream tracing configured",
       desktopBridge: undefined,
-      exports: true,
+      exports: false,
     },
   ])("applies $surface before the first relay span", async ({ desktopBridge, exports }) => {
     vi.resetModules();
@@ -57,6 +57,8 @@ describe("web runtime relay telemetry policy", () => {
     vi.stubGlobal("fetch", fetchFn);
     // Re-import after setting runtime policy: static initialization creates the exporter layer.
     const { runtime: freshRuntime } = await import("./runtime");
+    const { configureClientTracing } = await import("../observability/clientTracing");
+    await configureClientTracing();
     const { setDelegate } = await import("../observability/clientTracer");
     const userSpans: Array<string> = [];
 

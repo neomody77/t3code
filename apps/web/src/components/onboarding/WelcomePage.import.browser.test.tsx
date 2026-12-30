@@ -316,12 +316,14 @@ async function click(label: string) {
   await act(async () => target.click());
 }
 
-async function mountWelcome() {
-  return render(
+async function mountWelcome(importHistory = true) {
+  const screen = await render(
     <RegistryContext.Provider value={appAtomRegistry}>
       <WelcomePage environmentId={primaryId} onDone={state.onDone} />
     </RegistryContext.Provider>,
   );
+  if (importHistory) await click("Import existing CLI history…");
+  return screen;
 }
 
 // The mocked modules read `state`, so every test starts by replacing all of it.
@@ -370,6 +372,18 @@ function setup() {
   localStorage.removeItem(welcomeImportSelectionKey(primaryId));
   return now;
 }
+
+it("starts without scanning or importing CLI histories until import is requested", async () => {
+  using _now = setup();
+  await using _screen = await mountWelcome(false);
+  expect(state.scan).not.toHaveBeenCalled();
+  expect(pageText()).not.toContain("Import 2 projects and start");
+  await click("Start without importing");
+  await vi.waitFor(() => expect(state.onDone).toHaveBeenCalledOnce());
+  expect(state.createProject).not.toHaveBeenCalled();
+  expect(state.importThreads).not.toHaveBeenCalled();
+  expect(state.completeOnboarding).toHaveBeenCalledOnce();
+});
 
 it("rechecks after project creation and can retry its history without recreating the project", async () => {
   using _now = setup();
@@ -753,7 +767,7 @@ it("starts without importing when this connection cannot import projects", async
   expect(state.createProject).not.toHaveBeenCalled();
 });
 
-it("says the phone is set up only once this computer is shared with the signed-in account", async () => {
+it("keeps official account promotion and disabled telemetry notices out of the welcome page", async () => {
   using _now = setup();
   state.cloud = true;
   state.auth = { isLoaded: true, isSignedIn: true, userId: "user_1" };
@@ -763,54 +777,10 @@ it("says the phone is set up only once this computer is shared with the signed-i
       session([AuthOrchestrationOperateScope, AuthRelayReadScope, AuthRelayWriteScope]),
     ),
   );
-  state.linkError = "Could not read T3 Connect link state.";
-  await using _screen = await mountWelcome();
-  await click("Set up");
-  // A failed read says so instead of asking to share the computer again.
-  await vi.waitFor(() => expect(pageText()).toContain("Could not check T3 Connect."));
-  expect(pageText()).not.toContain("Set up T3 Connect");
-
-  state.linkError = null;
-  await act(async () =>
-    appAtomRegistry.set(state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>, {
-      linked: false,
-      cloudUserId: null,
-      relayUrl: null,
-      relayIssuer: null,
-      publishAgentActivity: false,
-    }),
-  );
-  // Signed in, but "Not now" on the share step left this computer unreachable.
-  await vi.waitFor(() => expect(pageText()).toContain("Set up T3 Connect"));
-
-  const share = (reachability: EnvironmentCloudLinkStateResult["reachability"]) =>
-    act(async () =>
-      appAtomRegistry.set(
-        state.linkState as Atom.Writable<EnvironmentCloudLinkStateResult | null>,
-        {
-          linked: true,
-          cloudUserId: "user_1",
-          relayUrl: null,
-          relayIssuer: null,
-          managedTunnelActive: true,
-          publishAgentActivity: true,
-          reachability,
-        },
-      ),
-    );
-  const checkedAt = "2026-01-01T00:00:00.000Z";
-  await share({
-    status: "unreachable",
-    checkedAt,
-    cause: "connector_not_running",
-    reason: "The tunnel is not running.",
-    hint: null,
-    fix: "Turn T3 Connect off and on.",
-  });
-  await vi.waitFor(() => expect(pageText()).toContain("Check T3 Connect"));
-  expect(pageText()).not.toContain("Your phone can reach this computer.");
-
-  await share({ status: "reachable", checkedAt, readyConnections: 4, protocol: "quic" });
-  await vi.waitFor(() => expect(pageText()).toContain("Your phone can reach this computer."));
-  expect(pageText()).not.toContain("Check T3 Connect");
+  await using _screen = await mountWelcome(false);
+  expect(pageText()).toContain("Welcome to t3lite");
+  expect(pageText()).not.toContain("Use T3 Code on your phone");
+  expect(pageText()).not.toContain("T3 Connect");
+  expect(pageText()).not.toContain("anonymous usage data");
+  expect(state.refreshLinkState).not.toHaveBeenCalled();
 });

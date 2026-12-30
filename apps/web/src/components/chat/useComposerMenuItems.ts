@@ -50,6 +50,7 @@ import {
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
+import { useComposerWikiSearch } from "./useComposerWikiSearch";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
@@ -149,6 +150,10 @@ export function useComposerMenuItems({
     },
     messages,
   );
+  const wikiEntries = useComposerWikiSearch({
+    environmentId,
+    query: isPathTrigger ? pathTriggerQuery : null,
+  });
 
   const pullRequestListTargets =
     composerTriggerKind !== "pull-request" ||
@@ -211,20 +216,34 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
-      return [
-        ...matchComposerThreadItems(
-          {
-            shells: environmentThreadShells,
-            environmentId,
-            linkedEnvironments,
-            excludeThreadId: activeThreadId,
-            query: composerTrigger.query,
-            now,
-          },
-          messages,
-        ),
-        // An answer to an agent's question carries thread links, not machines.
-        ...(questionAttachmentTarget === null && offersMachines
+      const trimmedPathQuery = composerTrigger.query.trim();
+      const wikiLimit = trimmedPathQuery === "" ? 4 : 8;
+      const wikiItems: ComposerCommandItem[] = wikiEntries.entries
+        .slice(0, wikiLimit)
+        .map((entry) => ({
+          id: `wiki:${entry.space}:${entry.path}`,
+          type: "wiki" as const,
+          space: entry.space,
+          spaceLabel: entry.spaceLabel,
+          path: entry.path,
+          title: entry.title,
+          label: entry.title,
+          description: `${entry.spaceLabel} · ${entry.path}`,
+        }));
+      const wikiFirst = /^wiki(?:$|\s|:|\/)/i.test(trimmedPathQuery);
+      const threadItems = matchComposerThreadItems(
+        {
+          shells: environmentThreadShells,
+          environmentId,
+          linkedEnvironments,
+          excludeThreadId: activeThreadId,
+          query: composerTrigger.query,
+          now,
+        },
+        messages,
+      );
+      const environmentItems =
+        questionAttachmentTarget === null && offersMachines
           ? matchComposerEnvironmentItems(
               {
                 environments: mentionableEnvironments,
@@ -234,24 +253,26 @@ export function useComposerMenuItems({
               },
               messages,
             )
-          : []),
-        ...matchComposerModelItems({
-          instanceEntries: modelMentions.instanceEntries,
-          modelOptionsByInstance: modelMentions.modelOptionsByInstance,
-          query: composerTrigger.query,
-        }),
-        ...workspaceEntries.entries.map((entry) => ({
-          id: `path:${entry.kind}:${entry.path}`,
-          type: "path" as const,
-          path: entry.path,
-          pathKind: entry.kind,
-          searchTarget: workspaceEntries.searchedTarget,
-          label: basenameOfPath(entry.path).normalize("NFC"),
-          description: entry.path
-            .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
-            .normalize("NFC"),
-        })),
-      ];
+          : [];
+      const modelItems = matchComposerModelItems({
+        instanceEntries: modelMentions.instanceEntries,
+        modelOptionsByInstance: modelMentions.modelOptionsByInstance,
+        query: composerTrigger.query,
+      });
+      const pathItems = workspaceEntries.entries.map((entry) => ({
+        id: `path:${entry.kind}:${entry.path}`,
+        type: "path" as const,
+        path: entry.path,
+        pathKind: entry.kind,
+        searchTarget: workspaceEntries.searchedTarget,
+        label: basenameOfPath(entry.path).normalize("NFC"),
+        description: entry.path
+          .slice(0, Math.max(0, entry.path.lastIndexOf("/")))
+          .normalize("NFC"),
+      }));
+      return wikiFirst
+        ? [...wikiItems, ...threadItems, ...environmentItems, ...modelItems, ...pathItems]
+        : [...threadItems, ...environmentItems, ...modelItems, ...wikiItems, ...pathItems];
     }
     if (composerTrigger.kind === "slash-command") {
       const builtInSlashCommandItems = [
@@ -416,7 +437,7 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
+    (composerTriggerKind === "path" && (workspaceEntries.isPending || wikiEntries.isLoading)) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

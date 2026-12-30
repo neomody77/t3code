@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { NativeSubagentDetails } from "./NativeSubagentDetails";
+import { subagentStatusVisual } from "./subagentStatusVisual";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -160,10 +162,13 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 };
 
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
-type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
+type LineageRow =
+  | { readonly native: OrchestrationV2Subagent }
+  | ThreadRelationshipWalkRow
+  | { readonly remote: RemoteSubagent };
 
 const lineageRowStatus = (row: LineageRow) =>
-  "remote" in row ? row.remote.status : row.edge.status;
+  "native" in row ? row.native.status : "remote" in row ? row.remote.status : row.edge.status;
 
 const isFinishedAgentStatus = (status: string | null | undefined) =>
   ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
@@ -653,6 +658,24 @@ export function ThreadRelationshipsPanel(props: {
       .map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
+  const nativeAgents = projected.filter(
+    (agent) =>
+      agent.origin === "provider_native" && agent.childThreadId === null && !agent.remoteChild,
+  );
+  const [selectedTask, setSelectedTask] = useState<Pick<
+    OrchestrationV2Subagent,
+    "id" | "runId" | "threadId"
+  > | null>(null);
+  const selectedAgent = nativeAgents.find(
+    (agent) =>
+      agent.id === selectedTask?.id &&
+      agent.runId === selectedTask.runId &&
+      agent.threadId === selectedTask.threadId,
+  );
+  const { nativeActive = [], nativePrevious = [] } = groupBy(
+    nativeAgents.map((native) => ({ native })),
+    ({ native }) => (isFinishedAgentStatus(native.status) ? "nativePrevious" : "nativeActive"),
+  );
   const groups: ReadonlyArray<{
     id: string;
     label: string | null;
@@ -660,11 +683,16 @@ export function ThreadRelationshipsPanel(props: {
     expanded: boolean;
   }> = [
     { id: "related", label: null, rows: related, expanded: true },
-    { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
+    {
+      id: "active",
+      label: null,
+      rows: [...active, ...remoteActive, ...nativeActive],
+      expanded: true,
+    },
     {
       id: "previous",
       label: gt("Previous agents"),
-      rows: [...previous, ...remotePrevious],
+      rows: [...previous, ...remotePrevious, ...nativePrevious],
       expanded: false,
     },
   ];
@@ -684,6 +712,7 @@ export function ThreadRelationshipsPanel(props: {
       runningCount > 0 ||
       remoteActive.length > 0 ||
       remotePrevious.length > 0 ||
+      nativeAgents.length > 0 ||
       delegatedFrom !== undefined ||
       // Disconnect lives in this heading, so a thread with only side chats still shows it.
       (canDetach && sideChats.length > 0));
@@ -1074,6 +1103,7 @@ export function ThreadRelationshipsPanel(props: {
             related.length > 0 ||
             active.length > 0 ||
             remoteActive.length > 0 ||
+            nativeActive.length > 0 ||
             delegatedFrom !== undefined
           }
           data-thread-relationships-panel
@@ -1103,6 +1133,9 @@ export function ThreadRelationshipsPanel(props: {
             ) : null
           }
         >
+          {selectedAgent && (
+            <NativeSubagentDetails agent={selectedAgent} onClose={() => setSelectedTask(null)} />
+          )}
           {delegatedFrom === undefined ? null : (
             <ThreadLineageRowList hiddenCount={0} onShowMore={() => {}}>
               <DelegatedFromRow
@@ -1116,7 +1149,28 @@ export function ThreadRelationshipsPanel(props: {
             <ThreadLineageGroup key={`${scopedThreadKey(ref)}:${group.id}`} {...group}>
               {(visibleRows) =>
                 visibleRows.map((row) =>
-                  "remote" in row ? (
+                  "native" in row ? (
+                    <ThreadDetailsControl
+                      key={row.native.id}
+                      aria-haspopup="dialog"
+                      onClick={() =>
+                        setSelectedTask({
+                          id: row.native.id,
+                          runId: row.native.runId,
+                          threadId: row.native.threadId,
+                        })
+                      }
+                    >
+                      <span className="min-w-0 flex-1 truncate text-left">
+                        {formatSubagentDisplayTitle(
+                          row.native.title || row.native.prompt || gt("Subagent"),
+                        )}
+                      </span>
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {m(subagentStatusVisual(row.native.status).label)}
+                      </span>
+                    </ThreadDetailsControl>
+                  ) : "remote" in row ? (
                     <RemoteSubagentRow
                       key={row.remote.id}
                       agent={row.remote}

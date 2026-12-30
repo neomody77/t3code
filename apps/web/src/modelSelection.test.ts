@@ -646,7 +646,7 @@ describe("instance-scoped model selection", () => {
     }
   });
 
-  it("offers only account catalog models for Antigravity despite custom model settings", () => {
+  it("ignores custom model lists for Antigravity and keeps each account's native models", () => {
     const driver = ProviderDriverKind.make("antigravity");
     const customId = ProviderInstanceId.make("antigravity_work");
     const nativeModel = "gemini-3.1-pro";
@@ -1484,5 +1484,44 @@ describe("composer fallback to another instance of the same driver", () => {
 
     expect(selectedInstanceId).toBe(ProviderInstanceId.make("codex"));
     expect(state.modelOptions?.[selectedInstanceId]).toBeUndefined();
+  });
+
+  it("filters agy-cli customModels and cached fallback selections under supported drivers", () => {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const claudeProvider = provider({
+      provider: claude,
+      instanceId: claudeInstanceId,
+      models: ["claude-sonnet-5-5"],
+    });
+    const staleSettings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [claudeInstanceId]: {
+          driver: claude,
+          enabled: true,
+          config: { customModels: ["agy-cli/gemini-4-neon", "codex/gpt-6.1-sol"] },
+        },
+      },
+      textGenerationModelSelection: createModelSelection(claudeInstanceId, "agy-cli/gemini-4-neon"),
+    };
+    const [entry] = deriveProviderInstanceEntries([claudeProvider]);
+
+    expect(
+      getAppModelOptionsForInstance(staleSettings, entry!, "agy-cli/gemini-4-neon").map(
+        (option) => option.slug,
+      ),
+    ).toEqual(["claude-sonnet-5-5", "codex/gpt-6.1-sol"]);
+    expect(
+      resolveAppModelSelectionForInstance(
+        claudeInstanceId,
+        staleSettings,
+        [claudeProvider],
+        "agy-cli/gemini-4-neon",
+        { preserveUnavailableSelection: true },
+      ),
+    ).toBe("claude-sonnet-5-5");
+    expect(resolveAppModelSelectionState(staleSettings, [claudeProvider])).toEqual(
+      NO_PROVIDER_MODEL_SELECTION,
+    );
   });
 });

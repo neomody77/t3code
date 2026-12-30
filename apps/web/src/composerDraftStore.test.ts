@@ -1,3 +1,4 @@
+import { installSendLogWriter } from "@t3tools/client-runtime/operations/sendLog";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
@@ -18,6 +19,8 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import {
+  CommandId,
+  MessageId,
   defaultInstanceIdForDriver,
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
@@ -93,6 +96,11 @@ import {
   type ComposerImageAttachment,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
+  matchingComposerSend,
+  reconcileComposerSend,
+  reconcileWaitingSends,
+  stageComposerSend,
+  settleComposerSend,
   partializeComposerDraftStoreState,
   useComposerDraftStore,
   DraftId,
@@ -174,6 +182,7 @@ function makeTerminalContext(input: {
 
 function resetComposerDraftStore() {
   useComposerDraftStore.setState({
+    hasWaitingSends: false,
     rewindingThreadKeys: new Set(),
     draftsByThreadKey: {},
     draftThreadsByThreadKey: {},
@@ -222,6 +231,236 @@ function draftFor(threadId: ThreadId, environmentId: EnvironmentId = LEGACY_TEST
 function draftByKey(key: string) {
   return useComposerDraftStore.getState().draftsByThreadKey[key] ?? undefined;
 }
+
+describe("composer send recovery", () => {
+  beforeEach(() => {
+    vi.stubGlobal("localStorage", createMemoryStorage());
+    resetComposerDraftStore();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const target = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("pending-thread"));
+  const identity = {
+    threadKey: scopedThreadKey(target),
+    messageId: MessageId.make("message-1"),
+    commandId: CommandId.make("command-1"),
+    createdAt: "2026-03-13T12:00:00.000Z",
+  };
+  const image = makeImage({ id: "image-1", previewUrl: "blob:pending" });
+  const content = {
+    prompt: "inspect",
+    images: [image],
+    persistedAttachments: [
+      {
+        id: image.id,
+        name: image.name,
+        mimeType: image.mimeType,
+        sizeBytes: image.sizeBytes,
+        dataUrl: "data:image/png;base64,AQEBAQ==",
+      },
+    ],
+    files: [
+      {
+        ...makeFile("file-1"),
+        uploadedAttachmentId: "upload-1",
+        uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+      },
+    ],
+    terminalContexts: [],
+    previewAnnotations: [],
+    reviewComments: [],
+    threadContexts: [],
+    environmentContexts: [],
+    replyTo: null,
+  };
+  const draft = () => useComposerDraftStore.getState().getComposerDraft(target);
+  it("retains an unreadable image reference across reloads and blocks a partial send", async () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(target, content.prompt);
+    store.addImages(target, [image]);
+    const record = { ...content.persistedAttachments[0]!, dataUrl: "", fileKey: "1000:123-456" };
+    await store.syncPersistedAttachments(target, [record]);
+    await useComposerDraftStore.persist.rehydrate();
+    const restored = draft()!;
+    expect(restored.files[0]?.unavailableImage).toEqual(record);
+    expect(composerFileNeedsReattach(restored.files[0]!)).toBe(true);
+    expect(stageComposerSend(target, identity, restored)).toBe(false);
+    expect(
+      partializeComposerDraftStoreState(useComposerDraftStore.getState()).draftsByThreadKey[
+        identity.threadKey
+      ]?.attachments,
+    ).toEqual([record]);
+    store.removeFile(target, image.id);
+    expect(draft()?.prompt.trim()).toBe(content.prompt);
+  });
+  it.each(["quota", "unavailable", "ignored write"])(
+    "keeps a recovered retry usable when storage fails (%s)",
+    async (failure) => {
+      expect(stageComposerSend(target, identity, content)).toBe(true);
+      await useComposerDraftStore.persist.rehydrate();
+      const recovered = draft();
+      const storage = globalThis.localStorage;
+      if (failure === "unavailable") vi.stubGlobal("localStorage", undefined);
+      else
+        vi.stubGlobal("localStorage", {
+          ...createMemoryStorage(),
+          setItem() {
+            if (failure === "quota") throw new DOMException("full", "QuotaExceededError");
+          },
+        });
+      expect(stageComposerSend(target, identity, content)).toBe(false);
+      expect(draft()).toBe(recovered);
+      expect(matchingComposerSend(draft())).toEqual(identity);
+      expect(draft()?.images[0]?.file.size).toBe(4);
+      expect(draft()?.files[0]?.uploadedAttachmentId).toBe("upload-1");
+      vi.stubGlobal("localStorage", storage);
+      expect(stageComposerSend(target, identity, content)).toBe(true);
+      await useComposerDraftStore.persist.rehydrate();
+      expect(matchingComposerSend(draft())).toEqual(identity);
+    },
+  );
+  it("keeps an unpromoted new-thread draft on storage failure and persists it once storage recovers", async () => {
+    const store = useComposerDraftStore.getState();
+    const draftId = DraftId.make("pending-new-draft");
+    const project = scopeProjectRef(TEST_ENVIRONMENT_ID, ProjectId.make("pending-project"));
+    store.setProjectDraftThreadId(project, draftId, { threadId: target.threadId });
+    store.setPrompt(draftId, content.prompt);
+    store.addImages(draftId, content.images);
+    store.addFiles(draftId, content.files);
+    store.setProjectDraftThreadId(project, DraftId.make("newer-draft"), {
+      threadId: ThreadId.make("newer-thread"),
+    });
+    const before = store.getComposerDraft(draftId);
+    const storage = globalThis.localStorage;
+    vi.stubGlobal("localStorage", undefined);
+    expect(stageComposerSend(draftId, identity, content)).toBe(false);
+    expect(store.getComposerDraft(draftId)).toBe(before);
+    expect(store.getDraftThread(draftId)?.promotedTo).toBeNull();
+    vi.stubGlobal("localStorage", storage);
+    expect(stageComposerSend(draftId, identity, content)).toBe(true);
+    await useComposerDraftStore.persist.rehydrate();
+    expect(store.getDraftThread(draftId)?.threadId).toBe(target.threadId);
+    expect(matchingComposerSend(store.getComposerDraft(draftId))).toEqual(identity);
+  });
+  it("recovers an in-flight message and attachments across reload until its exact server acknowledgement", async ({
+    onTestFinished,
+  }) => {
+    const write = vi.fn();
+    onTestFinished(installSendLogWriter(write));
+    stageComposerSend(target, identity, content);
+    expect(draft()?.prompt).toBe("");
+    await useComposerDraftStore.persist.rehydrate();
+    expect(matchingComposerSend(draft())).toEqual(identity);
+    expect(draft()?.images[0]?.file.size).toBe(4);
+    expect(draft()?.files[0]).toMatchObject({
+      file: null,
+      uploadedAttachmentId: "upload-1",
+      uploadEnvironmentId: TEST_ENVIRONMENT_ID,
+    });
+    const ack = new Set([identity.messageId]);
+    expect(
+      reconcileComposerSend(
+        target,
+        scopedThreadKey(scopeThreadRef(OTHER_TEST_ENVIRONMENT_ID, target.threadId)),
+        ack,
+      ),
+    ).toBeNull();
+    expect(
+      reconcileComposerSend(target, identity.threadKey, new Set([MessageId.make("other")])),
+    ).toBeNull();
+    expect(write).not.toHaveBeenCalled();
+    expect(reconcileComposerSend(target, identity.threadKey, ack)?.prompt).toContain("inspect");
+    expect(write).toHaveBeenCalledExactlyOnceWith({
+      v: 1,
+      at: expect.any(Number),
+      stage: "reconciled",
+      environmentId: TEST_ENVIRONMENT_ID,
+      threadId: target.threadId,
+      messageId: identity.messageId,
+      commandId: identity.commandId,
+    });
+    await useComposerDraftStore.persist.rehydrate();
+    expect(draft()).toBeNull();
+  });
+  it("keeps retry identity and image bytes after a timeout, then protects an edited draft from a late ack", async ({
+    onTestFinished,
+  }) => {
+    const write = vi.fn().mockRejectedValue(new Error("storage unavailable"));
+    onTestFinished(installSendLogWriter(write));
+    stageComposerSend(target, identity, content);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(target, content.prompt);
+    store.addImages(target, content.images);
+    store.addFiles(target, content.files);
+    settleComposerSend(target, identity, false);
+    expect(matchingComposerSend(draft())).toEqual(identity);
+    await useComposerDraftStore.persist.rehydrate();
+    expect(draft()?.images[0]?.id).toBe(image.id);
+    store.setPrompt(target, "new draft");
+    expect(matchingComposerSend(draft())).toBeUndefined();
+    expect(
+      reconcileComposerSend(target, identity.threadKey, new Set([identity.messageId])),
+    ).toBeNull();
+    await useComposerDraftStore.persist.rehydrate();
+    expect(draft()?.prompt).toContain("new draft");
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stage: "reconciled" }));
+    expect(matchingComposerSend(draft())).toBeUndefined();
+  });
+  it.each([true, false])(
+    "keeps an overlapping draft and the waiting send separate across reload (acknowledged %s)",
+    async (accepted) => {
+      stageComposerSend(target, identity, content);
+      const store = useComposerDraftStore.getState();
+      store.setPrompt(target, "second draft");
+      // Persist the newer edit before the first command returns.
+      const merge = useComposerDraftStore.persist.getOptions().merge!;
+      useComposerDraftStore.setState(
+        merge(
+          JSON.parse(
+            JSON.stringify(partializeComposerDraftStoreState(useComposerDraftStore.getState())),
+          ),
+          useComposerDraftStore.getInitialState(),
+        ),
+      );
+      const ids = new Set(accepted ? [identity.messageId] : []);
+      reconcileWaitingSends(target, identity.threadKey, ids);
+      expect(draft()?.prompt).toBe("second draft");
+      expect(draft()?.images).toEqual([]);
+      store.clearComposerContent(target);
+      reconcileWaitingSends(target, identity.threadKey, ids);
+      if (accepted) {
+        expect(draft()).toBeNull();
+      } else {
+        await useComposerDraftStore.persist.rehydrate();
+        expect(matchingComposerSend(draft())).toEqual(identity);
+        expect(draft()?.images[0]?.file.size).toBe(4);
+        expect(draft()?.files[0]?.uploadedAttachmentId).toBe("upload-1");
+      }
+    },
+  );
+  it("ignores a late image serialization and restores the failed send after the newer draft leaves", async () => {
+    stageComposerSend(target, identity, content);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(target, "second draft");
+    await store.syncPersistedAttachments(target, content.persistedAttachments);
+    settleComposerSend(target, identity, false);
+    await useComposerDraftStore.persist.rehydrate();
+    expect(draft()?.prompt).toBe("second draft");
+    expect(draft()?.images).toEqual([]);
+    store.clearComposerContent(target);
+    reconcileWaitingSends(target, identity.threadKey, new Set());
+    expect(matchingComposerSend(draft())).toEqual(identity);
+    expect(draft()?.images[0]?.file.size).toBe(4);
+  });
+  it("does not resurrect a confirmed send or overwrite a newer draft on completion", async () => {
+    stageComposerSend(target, identity, content);
+    useComposerDraftStore.getState().setPrompt(target, "another message");
+    settleComposerSend(target, identity, true);
+    await useComposerDraftStore.persist.rehydrate();
+    expect(draft()?.prompt).toBe("another message");
+    expect(draft()?.files).toEqual([]);
+    expect(matchingComposerSend(draft())).toBeUndefined();
+  });
+});
 
 describe("composerDraftStore addImages", () => {
   const threadId = ThreadId.make("thread-dedupe");

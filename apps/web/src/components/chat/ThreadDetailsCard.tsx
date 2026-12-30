@@ -141,9 +141,25 @@ export function ThreadDetailsCard({
             : details.reason === "outside-press"
               ? details.event.target
               : null;
-        if (!open && target instanceof Element && target.closest("[data-thread-find-bar]")) {
-          details.cancel();
-          return;
+        if (!open) {
+          if (
+            target instanceof Element &&
+            target.closest(
+              '[data-thread-find-bar], [data-slot="dialog-popup"], [data-slot="dialog-backdrop"], [data-slot="dialog-viewport"], [role="dialog"]',
+            )
+          ) {
+            details.cancel();
+            return;
+          }
+          if (
+            (details.reason === "focus-out" ||
+              details.reason === "outside-press" ||
+              details.reason === "escape-key") &&
+            document.querySelector('[data-slot="dialog-popup"]') !== null
+          ) {
+            details.cancel();
+            return;
+          }
         }
         useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
       }}

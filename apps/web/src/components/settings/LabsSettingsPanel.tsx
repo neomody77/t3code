@@ -1,3 +1,4 @@
+import { builtinGitEnabled, devicePanelEnabled } from "../../lib/coreWorkbench";
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAuth } from "@clerk/react";
@@ -32,9 +33,9 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        {devicePanelEnabled ? <SimlockHostsRow /> : null}
+        {builtinGitEnabled ? <FastWorktreeCheckoutRow /> : null}
         <PromptSuggestionsRow />
-        <SimlockHostsRow />
-        <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
       </SettingsSection>
     </SettingsPageContainer>

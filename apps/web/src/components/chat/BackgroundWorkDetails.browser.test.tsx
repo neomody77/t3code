@@ -127,3 +127,27 @@ it("gives a subagent the same status as the background work line", async () => {
     .element(page.getByRole("dialog").getByText("Waiting", { exact: true }))
     .toBeVisible();
 });
+
+it("never offers a parent interrupt or thread link for inline background work", async () => {
+  await using screen = await render(
+    <ThreadNow
+      attention={null}
+      syncPhase={null}
+      goal={null}
+      work={backgroundWorkNowItem({
+        environmentId: EnvironmentId.make("test"),
+        threadId: ThreadId.make("thread"),
+        tasks: [{ taskId: "inline", kind: "subagent", description: "Review changes" }],
+        turnItems: [],
+        stopDisabled: false,
+        stopping: false,
+        onStop: vi.fn(),
+        onOpenThread: vi.fn(),
+      })}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Stop" }).query()).toBeNull();
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  expect(page.getByRole("button", { name: "Open subagent" }).query()).toBeNull();
+});

@@ -90,8 +90,10 @@ import React, {
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseWikiLinkHref } from "@t3tools/shared/wikiLinks";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
+import { MarkdownWikiLink } from "./chat/MarkdownWikiLink";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
@@ -441,6 +443,7 @@ function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
+  if (parseWikiLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
@@ -1314,6 +1317,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       ) : (
         <span>{label ?? gt("Thread")}</span>
+      );
+    }
+    const wikiLink = href ? parseWikiLinkHref(href) : null;
+    if (wikiLink) {
+      const written = hastPlainTextDeep(node);
+      const fallbackLabel = wikiLink.path.split("/").pop()?.replace(/\.(md|markdown)$/i, "") || wikiLink.path;
+      return (
+        <MarkdownWikiLink
+          environmentId={environmentId ?? undefined}
+          link={wikiLink}
+          label={written || fallbackLabel}
+        />
       );
     }
     const contextReference = href ? parseComposerContextHref(href) : null;

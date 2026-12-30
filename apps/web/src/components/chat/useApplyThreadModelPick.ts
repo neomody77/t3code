@@ -42,6 +42,7 @@ export function useApplyThreadModelPick() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: target.threadId },
           title: m(msg("Could not apply model selection")),
           description: m(
             msg("This model pick was not saved. {detail}", {

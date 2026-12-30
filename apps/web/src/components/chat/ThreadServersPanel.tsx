@@ -93,6 +93,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     toastManager.add(
       stackedThreadToast({
         type: "error",
+        data: { copyThreadId: props.threadId },
         title,
         description: thrownErrorMessage(error, m) ?? String(error),
       }),

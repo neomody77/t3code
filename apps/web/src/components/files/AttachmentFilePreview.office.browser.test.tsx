@@ -40,7 +40,6 @@ vi.mock(import("./office/WordDocument"), async () => {
   };
 });
 
-import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import JSZip from "jszip";
 import { OFFICE_PREVIEW_MAX_COLUMNS, type OfficeWorkerResult } from "./officePreviewProtocol";
 import { WORD_LIMITS } from "./officeArchive";
@@ -1072,15 +1071,12 @@ it.each([60, 100])("prepares all %i pages of a table-heavy Word report", async (
   // Binary media must not consume the document's markup budget.
   archive.file("word/media/image.png", new Uint8Array(2_500_000));
   const file = await archive.generateAsync({ type: "blob", compression: "DEFLATE" });
+  const { default: OpenXmlOfficeViewer } = await import("./OpenXmlOfficeViewer");
+  const src = URL.createObjectURL(file);
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
   await using screen = await render(
-    <AttachmentFilePreview
-      name="report.docx"
-      mimeType="application/octet-stream"
-      file={file}
-      sizeBytes={file.size}
-    />,
+    <OpenXmlOfficeViewer name="report.docx" kind="docx" src={src} sizeBytes={file.size} />,
   );
-  // The first Office preview in the file loads the lazy viewer chain and the preparation worker.
   await vi.waitFor(() => expect(screen.container.textContent).toContain("page " + pages), {
     timeout: 10_000,
   });

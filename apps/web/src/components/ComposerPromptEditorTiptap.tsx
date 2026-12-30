@@ -17,6 +17,7 @@ import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tip
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
+import { BookOpenIcon } from "lucide-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { isHistoryTransaction } from "@tiptap/pm/history";
 import {
@@ -132,7 +133,7 @@ import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineTex
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
-import { ContextChip } from "./ContextChip";
+import { ContextChip, ContextChipLabel } from "./ContextChip";
 import {
   ComposerContextActionsContext,
   ComposerContextReferenceChip,
@@ -374,6 +375,65 @@ function ComposerModelNodeView({ node }: NodeViewProps) {
     </NodeViewWrapper>
   );
 }
+
+function ComposerWikiNodeView({ node }: NodeViewProps) {
+  const gt = useGT();
+  const actions = use(ComposerContextActionsContext);
+  const space = String(node.attrs.space ?? "global");
+  const path = String(node.attrs.path ?? "");
+  const label = String(node.attrs.label ?? path);
+  const locationText = space === "global" ? `Wiki · ${path}` : `Wiki · ${space} / ${path}`;
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <ContextChip
+              kind="mention"
+              dir="ltr"
+              render={<button type="button" />}
+              onClick={() => actions.openWiki?.({ space, path })}
+              aria-label={gt("Open Wiki page {label}", { label })}
+              contentEditable={false}
+              spellCheck={false}
+              data-composer-wiki-chip="true"
+            >
+              <BookOpenIcon aria-hidden="true" />
+              <ContextChipLabel>{label}</ContextChipLabel>
+            </ContextChip>
+          }
+        />
+        <TooltipPopup side="top">{locationText}</TooltipPopup>
+      </Tooltip>
+    </NodeViewWrapper>
+  );
+}
+
+/** `[Title](t3-wiki://<space>/<path>)` from the `@` menu; `source` is the exact prompt text. */
+const ComposerWikiExtension = Node.create({
+  name: "composer-wiki",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      space: { default: "global" },
+      path: { default: "" },
+      label: { default: "" },
+      source: { default: "" },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-composer-wiki]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-wiki": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerWikiNodeView);
+  },
+});
 
 /** `model:<instance>/<model>` from the `@` menu; `source` is the exact prompt text. */
 const ComposerModelExtension = Node.create({
@@ -889,6 +949,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerMentionExtension,
     ComposerSkillExtension,
     ComposerModelExtension,
+    ComposerWikiExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,

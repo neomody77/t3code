@@ -1,3 +1,4 @@
+import { builtinGitEnabled, devicePanelEnabled, hostedBrowserEnabled } from "../lib/coreWorkbench";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages } from "gt-react";
@@ -17,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import {
   deriveAvailableRevertTurnCounts,
+  completedWithoutOutput,
   deriveThreadPendingBackgroundTasks,
   presentThreadShellFromProjection,
 } from "./ChatView.logic";
@@ -53,6 +55,16 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
+import {
+  filterNonRolledBackSubagentShells,
+  hasAnyThreadSubagents,
+  partitionProjectionSubagents,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import {
+  deriveProactiveSubagentsKey,
+  hasActiveFamilySubagents,
+} from "./chat/threadSubagentsPanel.logic";
+import { subagentRequest } from "@t3tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
@@ -266,7 +278,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useEnvironmentQueryRefresh } from "../state/query";
 import { revisionedQuery } from "../state/revisionedQuery";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { threadEnvironment } from "../state/threads";
@@ -293,7 +305,9 @@ import {
   useThreadError,
   useThreadStatus,
   useThreadHistory,
+  useDescendantSubagentShells,
   useQuietThreadShell,
+  useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
@@ -315,6 +329,8 @@ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
+import { getNativeMacBridge } from "../connection/nativeMacBridge";
+import { AssetConnectionStatus } from "./AssetConnectionStatus";
 import { ChatHeader } from "./chat/ChatHeader";
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
@@ -792,7 +808,8 @@ export default function ChatView(props: ChatViewProps) {
   const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
-  const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
+  const storedMultipleModelSelections = useAtomValue(fanoutSelectionsAtom);
+  const multipleModelSelections = builtinGitEnabled ? storedMultipleModelSelections : null;
   const setMultipleModelSelections = (
     selections: SetStateAction<ReadonlyArray<ModelSelection> | null>,
   ) => {
@@ -869,6 +886,12 @@ export default function ChatView(props: ChatViewProps) {
     : undefined;
   const isServerThread = serverThread !== null;
   const activeThread = isServerThread ? serverThread : localDraftThread;
+  const activePreparedConnection = usePreparedConnection(activeThread?.environmentId ?? null);
+  const activeConnectionId =
+    activePreparedConnection._tag === "Some" &&
+    activePreparedConnection.value.target._tag === "BearerConnectionTarget"
+      ? activePreparedConnection.value.target.connectionId
+      : null;
   const serverLatestRun =
     serverProjection === null ? null : deriveLatestThreadRun(serverProjection);
   const serverActivityRun =
@@ -1063,7 +1086,8 @@ export default function ChatView(props: ChatViewProps) {
     (isServerThread ? activeThread?.runtimeMode : undefined) ??
     defaultRuntimeMode;
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
-  const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
+  const canCheckoutPullRequestIntoThread =
+    builtinGitEnabled && canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
   const activeMessageCount = isServerThread
@@ -1103,7 +1127,8 @@ export default function ChatView(props: ChatViewProps) {
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
   );
-  const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
+  const browserAvailable =
+    hostedBrowserEnabled && (isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser);
   const activeThreadShell = serverThread;
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
@@ -1198,10 +1223,12 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelControlsAtRoot = rightPanelPresent && !shouldUsePlanSidebarSheet;
   const renderedRightPanelSurface = rightPanelPresence.value?.activeSurface ?? null;
   const renderedRightPanelSurfaces = rightPanelPresence.value?.surfaces ?? [];
-  const previewMiniPlayerVisible = shouldRenderPreviewMiniPlayer(
-    activePreviewMiniPlayer?.source ?? null,
-    renderedRightPanelSurface,
-  );
+  const previewMiniPlayerVisible =
+    hostedBrowserEnabled &&
+    shouldRenderPreviewMiniPlayer(
+      activePreviewMiniPlayer?.source ?? null,
+      renderedRightPanelSurface,
+    );
   const canMaximizeRightPanel = rightPanelOpen;
   // An embedded side chat has no panel; a stale maximized flag would hide its own column.
   const rightPanelMaximized =
@@ -1456,6 +1483,7 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
   const supportsConversationRollback =
+    builtinGitEnabled &&
     canOperateThread &&
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
@@ -1532,6 +1560,8 @@ export default function ChatView(props: ChatViewProps) {
   const {
     beginLocalDispatch,
     resetLocalDispatch,
+    acknowledgeComposerDispatch,
+    isComposerSendBusy,
     localDispatchStartedAt,
     isPreparingWorktree: isLocallyPreparingWorktree,
     isSendBusy,
@@ -1584,6 +1614,12 @@ export default function ChatView(props: ChatViewProps) {
     compactCommandIsActive,
     compactionRunning,
     activeRunId: activeRuntime?.activeRunId,
+  });
+  const canSteerAttachments = threadCanSteer(serverProjection, {
+    compactCommandIsActive,
+    compactionRunning,
+    activeRunId: activeRuntime?.activeRunId,
+    hasAttachments: true,
   });
   const isWorking = deriveTimelineWorking({
     phase,
@@ -1681,7 +1717,19 @@ export default function ChatView(props: ChatViewProps) {
   // The structure has no assistant or reasoning text, so those rows stay out of
   // ChatView's own entries (anchoring, rewind, prompt history); ThreadTimeline
   // renders every row from the live turn items.
-  const serverTimelineRows = serverVisibleTurnItems.filter(isCompleteTurnItemRow);
+  const queuedRunIds = serverProjection
+    ? new Set(getUserQueuedThreadRuns(serverProjection).map((run) => run.id))
+    : null;
+  const serverTimelineRows = serverVisibleTurnItems
+    .filter(isCompleteTurnItemRow)
+    .filter(
+      (row) =>
+        !(
+          row.item.type === "user_message" &&
+          row.item.runId !== null &&
+          queuedRunIds?.has(row.item.runId)
+        ),
+    );
   const hasStreamedTimelineRows =
     isServerThread && serverTimelineRows.length !== serverVisibleTurnItems.length;
   const serverTimelineEntries = useIncrementalTimelineEntries(activeThreadKey, {
@@ -1759,7 +1807,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const gitStatusCwd = activeThread?.worktreePath ?? gitCwd;
   const gitStatusAtom =
-    gitStatusCwd === null
+    !builtinGitEnabled || gitStatusCwd === null
       ? null
       : vcsEnvironment.status({
           environmentId,
@@ -1880,12 +1928,15 @@ export default function ChatView(props: ChatViewProps) {
       rememberCheckoutIsRepo(environmentId, gitStatusCwd, liveIsGitRepo);
     }
   }, [environmentId, gitStatusCwd, liveIsGitRepo]);
-  const isGitRepo = liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd) ?? true;
+  const isGitRepo =
+    builtinGitEnabled &&
+    (liveIsGitRepo ?? recallCheckoutIsRepo(environmentId, gitStatusCwd) ?? true);
   // A plain folder holding tracked repositories has turn diffs without being a Git repository.
   const diffAvailable =
-    isGitRepo ||
-    (activeProject?.trackedFolders?.length ?? 0) > 0 ||
-    turnDiffSummaries.some((summary) => summary.repositories !== undefined);
+    builtinGitEnabled &&
+    (isGitRepo ||
+      (activeProject?.trackedFolders?.length ?? 0) > 0 ||
+      turnDiffSummaries.some((summary) => summary.repositories !== undefined));
   // Provider-native subagents cannot take messages; approvals and questions go to the top-level parent.
   const showProviderSubagentBar = isProviderSubagent;
   const composerMounted = !showProviderSubagentBar;
@@ -1981,14 +2032,16 @@ export default function ChatView(props: ChatViewProps) {
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {
+    const runId = activeRuntime?.activeRunId;
     if (
+      !runId ||
       !activeThread ||
       !readEnvironmentScope(activeThread.environmentId, AuthOrchestrationOperateScope)
     )
       return;
     const result = await interruptThreadTurn({
       environmentId,
-      input: { threadId: activeThread.id },
+      input: { threadId: activeThread.id, runId },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -2128,8 +2181,62 @@ export default function ChatView(props: ChatViewProps) {
   const linkedItemsSurfaceAvailable =
     pullRequestsSurfaceAvailable ||
     (isServerThread && (activeThreadShell?.issues?.length ?? 0) > 0);
+  const { eligible: projectedSubagents, rolledBackOnlyChildThreadIds } =
+    partitionProjectionSubagents(serverProjection);
+  const pendingSubagentTasks = (activeThreadShell?.pendingBackgroundTasks ?? []).flatMap((task) =>
+    task.kind === "subagent" ? [task] : [],
+  );
+  const subagentsOwnerRef = isServerThread && !embedded ? activeThreadRef : null;
+  const rawChildSubagentShells = useDescendantSubagentShells(subagentsOwnerRef);
+  const childSubagentShells = filterNonRolledBackSubagentShells(
+    rawChildSubagentShells,
+    rolledBackOnlyChildThreadIds,
+  );
+  const reopenedRemoteTasks = useReopenedRemoteTasks(subagentsOwnerRef);
+  const hasActiveSubagents = hasActiveFamilySubagents({
+    projectedSubagents,
+    pendingSubagentTasks,
+    runningSubagentCount: 0,
+    childSubagentShells,
+    reopenedRemoteTaskIds: reopenedRemoteTasks,
+  });
+  const subagentsSurfaceAvailable =
+    isServerThread &&
+    activeThreadId !== null &&
+    (pendingSubagentTasks.length > 0 ||
+      hasAnyThreadSubagents({
+        currentThreadId: activeThreadId,
+        projection: serverProjection,
+        shells: childSubagentShells,
+      }));
+  const subagentRequests = new Map<ThreadId, "approval" | "user_input">();
+  let childSubagentPendingRequest: "approval" | "user_input" | null = null;
+  for (const shell of childSubagentShells) {
+    const kind = subagentRequest(shell);
+    if (kind === null) continue;
+    subagentRequests.set(shell.id, kind);
+    if (childSubagentPendingRequest !== "approval") {
+      childSubagentPendingRequest = kind === "approval" ? "approval" : (childSubagentPendingRequest ?? kind);
+    }
+  }
+  const subagentsTabStatus =
+    childSubagentPendingRequest === "approval"
+      ? ("approval" as const)
+      : childSubagentPendingRequest === "user_input"
+        ? ("user_input" as const)
+        : hasActiveSubagents
+          ? ("running" as const)
+          : null;
+  const proactiveSubagents =
+    isServerThread && !embedded
+      ? deriveProactiveSubagentsKey({
+          subagents: projectedSubagents,
+          childSubagentShells,
+          reopenedRemoteTaskIds: reopenedRemoteTasks,
+        })
+      : { key: null, activeKey: null };
   const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(
-    activeThreadRef?.environmentId ?? null,
+    devicePanelEnabled ? (activeThreadRef?.environmentId ?? null) : null,
   );
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
@@ -2159,7 +2266,12 @@ export default function ChatView(props: ChatViewProps) {
   const activeRunningTurnId = activeRuntime?.activeRunId ?? null;
   useProactivePanels({
     threadRef: isServerThread && !embedded ? activeThreadRef : null,
-    enabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
+    enabled:
+      builtinGitEnabled &&
+      settings.proactivePanelsEnabled &&
+      !shouldUsePlanSidebarSheet &&
+      !embedded,
+    subagentsEnabled: settings.proactivePanelsEnabled && !shouldUsePlanSidebarSheet && !embedded,
     settingsHydrated: clientSettingsHydrated,
     threadDetailLoading,
     runningTurnId: activeRunningTurnId,
@@ -2174,6 +2286,9 @@ export default function ChatView(props: ChatViewProps) {
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
     visiblePullRequestCount,
+    subagentsKey: proactiveSubagents.key,
+    activeSubagentsKey: proactiveSubagents.activeKey,
+    hasActiveSubagents,
     onDiffPanelOpen,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
@@ -2391,18 +2506,24 @@ export default function ChatView(props: ChatViewProps) {
       ? (pendingServerThreadStartFromOriginByThreadId[activeThread?.id ?? ""] ??
         activeProjectSettings.settings.newWorktreesStartFromOrigin)
       : false;
-  const worktreeRepositoryChoices = useWorktreeRepositoryChoices(activeProject);
-  const workspaceModesOffered = offersWorkspaceModes({
-    isScratchProject: activeProjectIsScratch,
-    isGitRepo,
-    tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
-  });
+  const worktreeRepositoryChoices = useWorktreeRepositoryChoices(
+    builtinGitEnabled ? (activeProject ?? null) : null,
+  );
+  const workspaceModesOffered =
+    builtinGitEnabled &&
+    offersWorkspaceModes({
+      isScratchProject: activeProjectIsScratch,
+      isGitRepo,
+      tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
+    });
   const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
-  const sendEnvMode = resolveSendEnvMode({
-    requestedEnvMode: envMode,
-    isGitRepo,
-    tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
-  });
+  const sendEnvMode = builtinGitEnabled
+    ? resolveSendEnvMode({
+        requestedEnvMode: envMode,
+        isGitRepo,
+        tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
+      })
+    : "local";
   // Only a new thread's draft holds a choice; anything else leaves it to the server's default.
   const worktreeRepositories = resolveWorktreeRepositorySelection({
     choices: worktreeRepositoryChoices.choices,
@@ -2537,6 +2658,8 @@ export default function ChatView(props: ChatViewProps) {
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
+    addSubagentsSurfaceStable,
+    toggleSubagentsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -2571,6 +2694,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelMaximized,
     supportsPullRequests,
     pullRequestsSurfaceAvailable: linkedItemsSurfaceAvailable,
+    subagentsSurfaceAvailable,
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
@@ -2749,6 +2873,7 @@ export default function ChatView(props: ChatViewProps) {
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
+          threadId: activeThreadShell.id,
           runId: limitRecoveryRun.runId,
           errorCode: serverRuntime?.lastErrorCode ?? null,
           resetAt: serverRuntime?.usageLimitResetAt ?? null,
@@ -3126,6 +3251,8 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
   });
   const { onSend, captureDetachedSend } = useComposerSend({
+    activeRunId: activeRunningTurnId,
+    serverAcknowledgedUserMessageIds,
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -3160,7 +3287,8 @@ export default function ChatView(props: ChatViewProps) {
     isRevertingCheckpoint,
     threadDetailLoading,
     activeEnvironmentUnavailable,
-    isSendBusy,
+    acknowledgeComposerDispatch,
+    isSendBusy: isComposerSendBusy,
     sendQueuesBehindSetup,
     isDraftHeroState,
     panelAnimationsActive,
@@ -3326,6 +3454,25 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
+  const showNoOutput =
+    threadStatus === "live" &&
+    !threadSyncError &&
+    !activeEnvironmentUnavailable &&
+    !serverThreadHistory.hasMoreHistory &&
+    !serverThreadHistory.historyCursor &&
+    !serverThreadHistory.loading &&
+    !serverThreadHistory.error &&
+    !shownThreadSyncPhase &&
+    !isWorking &&
+    !isSendBusy &&
+    !threadError &&
+    !optimisticUserMessages.length &&
+    serverProjection !== null &&
+    serverLatestRun?.status === "completed" &&
+    serverThreadShell?.latestRun?.runId === serverLatestRun.runId &&
+    serverThreadShell.latestRun.status === "completed" &&
+    !serverThreadShell.latestRun.assistantMessageId &&
+    completedWithoutOutput(serverProjection, serverLatestRun.runId);
   const hasThreadNow =
     attentionNow !== null || workNow !== null || goalNow !== null || shownThreadSyncPhase !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
@@ -3354,6 +3501,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineFooter =
     pendingHandoff === null &&
     !hasThreadNow &&
+    !showNoOutput &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns ? null : (
@@ -3368,6 +3516,14 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
+        {showNoOutput ? (
+          <p
+            role="status"
+            className="mx-auto w-full max-w-(--chat-content-max-width) px-1 pb-2 text-xs text-muted-foreground"
+          >
+            {gt("No output was received for this turn.")}
+          </p>
+        ) : null}
         <ThreadNow
           key={routeThreadKey}
           attention={attentionNow}
@@ -3456,6 +3612,8 @@ export default function ChatView(props: ChatViewProps) {
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
+      onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
+      onOpenInMainView={openSurfaceInMainView}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
         keybindings,
@@ -3502,12 +3660,16 @@ export default function ChatView(props: ChatViewProps) {
     threadPanelPresentation,
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
-    rightPanelAvailable: activeProject !== null,
+    rightPanelAvailable: activeProject !== null || subagentsSurfaceAvailable,
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
+    subagentsAvailable: subagentsSurfaceAvailable,
+    subagentsOpen: rightPanelOpen && activeRightPanelKind === "subagents",
+    subagentsStatus: subagentsTabStatus,
     onToggleTerminal: toggleTerminalVisibilityStable,
     onToggleThreadPanel: toggleThreadPanelStable,
     onToggleRightPanel: toggleRightPanelStable,
+    onToggleSubagents: toggleSubagentsSurfaceStable,
   } satisfies PanelLayoutControlsProps;
   const panelToggleControls = (
     <PanelLayoutControls
@@ -3536,9 +3698,12 @@ export default function ChatView(props: ChatViewProps) {
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
-      className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+      className={cn(
+        "relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
+        !embedded && "md:bg-sidebar",
+      )}
     >
-      {embedded ? null : (
+      {embedded || !devicePanelEnabled ? null : (
         <DeviceSetupDialogHost
           threadKey={activeThreadKey}
           threadRef={activeThreadRef}
@@ -3562,6 +3727,7 @@ export default function ChatView(props: ChatViewProps) {
             data-chat-header
             className={cn(
               "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
+              !embedded && "md:bg-transparent",
               isElectron
                 ? cn(
                     "drag-region flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center px-3 sm:px-5",
@@ -3591,6 +3757,7 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              hasSubagentsControl={subagentsSurfaceAvailable}
               onNewThreadInProject={handleNewThreadInActiveProjectStable}
               {...(activeDraftLogicalProjectKey
                 ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
@@ -3599,6 +3766,25 @@ export default function ChatView(props: ChatViewProps) {
             />
           </header>
         )}
+        <div
+          className={cn(
+            "relative flex min-h-0 min-w-0 flex-1 flex-col bg-background",
+            !embedded &&
+              cn(
+                "md:mb-2 [[data-sidebar-state=collapsed]_&]:md:ml-2 md:rounded-2xl md:border md:border-border/75 md:shadow-[0_1px_2px_rgb(0_0_0/4%)] dark:md:shadow-none md:overflow-hidden",
+                rightPanelOpen && !shouldUsePlanSidebarSheet ? "md:mr-1.5" : "md:mr-2",
+              ),
+          )}
+        >
+        {!embedded &&
+        !isElectron &&
+        (getNativeMacBridge() !== undefined ||
+          activeThread.environmentId === primaryEnvironment?.environmentId) ? (
+          <AssetConnectionStatus
+            environmentId={activeThread.environmentId}
+            activeConnectionId={activeConnectionId}
+          />
+        ) : null}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
@@ -3649,6 +3835,10 @@ export default function ChatView(props: ChatViewProps) {
                   respondingRequestIds={respondingRequestIds}
                   onRespondToApproval={onRespondToApprovalStable}
                   canOperateThread={canOperateThread}
+                  subagentRequests={subagentRequests.size > 0 ? subagentRequests : undefined}
+                  onOpenSubagents={
+                    subagentsSurfaceAvailable && !embedded ? addSubagentsSurfaceStable : undefined
+                  }
                   threadDetailRef={routeThreadDetailRef}
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
@@ -3708,16 +3898,20 @@ export default function ChatView(props: ChatViewProps) {
                     activeThreadShell?.latestRun ?? null,
                   )}
                   runningRunId={activeRunningTurnId}
-                  turnDiffSummaries={turnDiffSummaries}
+                  turnDiffSummaries={builtinGitEnabled ? turnDiffSummaries : []}
                   activeThreadEnvironmentId={
                     displayedThreadRef?.environmentId ?? activeThread.environmentId
                   }
                   routeThreadKey={displayedTimelineKey}
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
-                  onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
+                  {...(builtinGitEnabled
+                    ? { onOpenToolDiff: parentPanel?.openToolDiff ?? onOpenToolDiffStable }
+                    : {})}
                   // A fork would promote the side chat.
-                  {...(embedded ? {} : { onForkFromRun: onForkFromRunStable })}
+                  {...(!builtinGitEnabled || embedded
+                    ? {}
+                    : { onForkFromRun: onForkFromRunStable })}
                   onOpenThread={onOpenRelatedThreadStable}
                   parentThreadLink={parentThreadLink}
                   workflowOpening={workflowOpening}
@@ -3850,6 +4044,7 @@ export default function ChatView(props: ChatViewProps) {
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
                                 supportsMultipleModels={
+                                  builtinGitEnabled &&
                                   serverConfig?.environment.capabilities
                                     .requiredWorktreeBootstrap === true
                                 }
@@ -3876,9 +4071,10 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 phase={phase}
                                 canSteer={canSteer}
+                                canSteerAttachments={canSteerAttachments}
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
-                                  (isSendBusy && !sendQueuesBehindSetup) ||
+                                  (isComposerSendBusy && !sendQueuesBehindSetup) ||
                                   (setupQueueSendThreadKey !== null &&
                                     setupQueueSendThreadKey === activeThreadKey) ||
                                   queuedRunEdit.isSaving ||
@@ -4216,6 +4412,7 @@ export default function ChatView(props: ChatViewProps) {
             onAddTerminalContext={addTerminalContextToDraftStable}
           />
         )}
+        </div>
       </div>
 
       {rightPanelPresent && activeThreadRef && !embedded ? (
@@ -4269,6 +4466,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
@@ -4276,7 +4474,9 @@ export default function ChatView(props: ChatViewProps) {
           filesAvailable={activeProject !== null}
           pullRequestAvailable={pullRequestSurfaceAvailable}
           pullRequestsAvailable={linkedItemsSurfaceAvailable}
-          deviceAvailable={activeThreadRef !== null}
+          deviceAvailable={false}
+          subagentsAvailable={subagentsSurfaceAvailable}
+          subagentsStatus={subagentsTabStatus}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >
@@ -4284,14 +4484,16 @@ export default function ChatView(props: ChatViewProps) {
         </ChatRightPanel>
       ) : null}
 
-      <RevertConfirmHost
-        threadKey={routeThreadKey}
-        environmentId={environmentId}
-        taskFolderPath={activeThreadWorktreePath}
-        projection={serverProjection}
-        worktreePath={activeThread?.worktreePath ?? null}
-        onConfirm={onConfirmRevertStable}
-      />
+      {builtinGitEnabled ? (
+        <RevertConfirmHost
+          threadKey={routeThreadKey}
+          environmentId={environmentId}
+          taskFolderPath={activeThreadWorktreePath}
+          projection={serverProjection}
+          worktreePath={activeThread?.worktreePath ?? null}
+          onConfirm={onConfirmRevertStable}
+        />
+      ) : null}
       {embedded ? null : <LinkPullRequestDialogHost />}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost threadKey={routeThreadKey} />

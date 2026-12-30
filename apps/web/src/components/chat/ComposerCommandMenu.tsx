@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
+  BookOpenIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -102,6 +103,16 @@ export type ComposerCommandItem =
       providerDisplayName: string;
       acpRegistryAgentId: string | undefined;
       acpRegistryIconUrl: string | undefined;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "wiki";
+      space: string;
+      spaceLabel: string;
+      path: string;
+      title: string;
       label: string;
       description: string;
     };
@@ -243,6 +254,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
+      {props.item.type === "wiki" ? (
+        <BookOpenIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon

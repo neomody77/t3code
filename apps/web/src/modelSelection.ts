@@ -38,7 +38,7 @@ import {
   resolveProjectDefaultProviderModelSelection,
 } from "./providerInstances";
 import { sortModelsForProviderInstance } from "./modelOrdering";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import { isDisallowedModelSlug, resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 
 export const MAX_CUSTOM_MODEL_LENGTH = 256;
 const DEFAULT_TEXT_GENERATION_INSTANCE_ID = ProviderInstanceId.make("codex");
@@ -55,7 +55,7 @@ export function readInstanceCustomModels(
   if (config !== null && typeof config === "object") {
     const value = (config as Record<string, unknown>).customModels;
     if (Array.isArray(value)) {
-      return readCustomModelEntries(value);
+      return readCustomModelEntries(value).filter((entry) => !isDisallowedModelSlug(entry.slug));
     }
   }
   return [];
@@ -83,7 +83,7 @@ function appendUnavailableDynamicModelSelection(
 ): AppModelOption[] {
   if (!hasRuntimeModelCatalog(provider)) return options;
   const slug = normalizeCustomModelSlug(selectedModel);
-  if (!slug) return options;
+  if (!slug || isDisallowedModelSlug(slug)) return options;
   if (isRuntimeModelDefaultAlias(provider, slug)) return options;
 
   if (resolveSelectableModel(provider, slug, rawModels) !== null) return options;
@@ -170,7 +170,7 @@ function getAppModelOptions(
   const rawModels = getProviderModels(providers, provider);
   // Server custom-model snapshots can lag removals; rebuild custom rows from settings.
   const options: AppModelOption[] = rawModels
-    .filter((model) => !model.isCustom)
+    .filter((model) => !model.isCustom && !isDisallowedModelSlug(model.slug))
     .map((model) => toAppModelOption(model, provider));
   const seen = new Set(options.map((option) => option.slug));
   const builtInModelSlugs = new Set(
@@ -212,7 +212,7 @@ export function getAppModelOptionsForInstance(
   selectedModel?: string | null,
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
-    .filter((model) => !model.isCustom)
+    .filter((model) => !model.isCustom && !isDisallowedModelSlug(model.slug))
     .map((model) => toAppModelOption(model, entry.driverKind));
   const seen = new Set(options.map((option) => option.slug));
   const builtInModelSlugs = new Set(
@@ -277,7 +277,9 @@ export function resolveAppModelSelectionForInstance(
     entry,
     resolutionOptions?.preserveUnavailableSelection ? selectedModel : null,
   );
-  const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
+  const resolvedSelection = isDisallowedModelSlug(selectedModel)
+    ? null
+    : resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
     return resolvedSelection;
   }
@@ -286,6 +288,7 @@ export function resolveAppModelSelectionForInstance(
     const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (
       unavailableSelection &&
+      !isDisallowedModelSlug(unavailableSelection) &&
       !hiddenModels.includes(unavailableSelection) &&
       resolveSelectableModel(entry.driverKind, selectedModel, entry.models) === null &&
       !isRuntimeModelDefaultAlias(entry.driverKind, unavailableSelection)
@@ -416,6 +419,7 @@ export function resolveAppModelSelectionState(
     (provider) => provider.supportsTextGeneration !== false,
   );
   const entries = deriveProviderInstanceEntries(supportedProviders);
+  if (isDisallowedModelSlug(selection.model)) return NO_PROVIDER_MODEL_SELECTION;
   const selectedEntry = entries.find(
     (entry) => entry.instanceId === selection.instanceId && entry.enabled && entry.isAvailable,
   );

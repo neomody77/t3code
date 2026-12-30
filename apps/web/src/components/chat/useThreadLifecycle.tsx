@@ -266,6 +266,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: activeThreadRef?.threadId ?? null },
           title: m(msg("Failed to un-settle thread")),
           description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
@@ -311,6 +312,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: activeThreadRef?.threadId ?? null },
           title: m(msg("Failed to wake thread")),
           description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
@@ -379,6 +381,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: activeThread.id },
             title: m(msg("Failed to switch checkout")),
             description: actionErrorMessage(squashAtomCommandFailure(checkoutResult)),
           }),
@@ -403,6 +406,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           toastManager.add(
             stackedThreadToast({
               type: "error",
+              data: { copyThreadId: activeThread.id },
               title: m(msg("Checkout switched, but the thread could not be updated")),
               description: actionErrorMessage(squashAtomCommandFailure(updateResult)),
             }),
@@ -701,6 +705,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: activeThreadRef?.threadId ?? null },
           title,
           description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
@@ -745,7 +750,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         environmentId: activeThreadRef.environmentId,
         input: { threadId: activeThreadRef.threadId },
       }).then((result) => {
-        const toast = titleRegenerationToast([result]);
+        const toast = titleRegenerationToast([{ threadId: activeThreadRef.threadId, result }]);
         if (toast) toastManager.add(toast);
       });
     },

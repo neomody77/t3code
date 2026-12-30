@@ -337,7 +337,7 @@ export function AttachmentFilePreview(props: {
     <Suspense fallback={<FileSurfaceLoading />}>
       <FontFilePreview src={url} name={props.name} />
     </Suspense>
-  ) : officeKind ? (
+  ) : officeKind && officeKind !== "docx" && officeKind !== "xlsx" && officeKind !== "pptx" ? (
     <Suspense fallback={<FileSurfaceLoading />}>
       <OfficeFilePreview
         src={url}

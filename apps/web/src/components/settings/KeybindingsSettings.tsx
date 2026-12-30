@@ -1,3 +1,4 @@
+import { retiredWorkbenchCommands } from "../../lib/coreWorkbench";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
@@ -1500,8 +1501,12 @@ function useKeybindingCatalog() {
   const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
   const m = useMessages();
   return {
-    commandOptions: buildKeybindingCommandOptions(merged, m),
-    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
+    commandOptions: buildKeybindingCommandOptions(merged, m).filter(
+      (command) => !retiredWorkbenchCommands.has(command),
+    ),
+    allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m).filter(
+      (row) => !retiredWorkbenchCommands.has(row.command),
+    ),
   };
 }
 

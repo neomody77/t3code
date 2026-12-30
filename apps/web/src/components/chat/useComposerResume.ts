@@ -124,11 +124,12 @@ export function useComposerResume(input: ComposerResumeInput) {
         interactionMode: DEFAULT_INTERACTION_MODE,
       });
       if (settingsResult._tag === "Failure") return settingsResult;
-      const turnResult = await startThreadTurn({
+      return startThreadTurn({
         environmentId,
         input: {
           threadId,
           manualContinuationOfRunId: resumableRunId,
+          resumeQueueOnCompletion: hasHeldQueuedRuns,
           ...(modelSelection ? { modelSelection } : {}),
           message: {
             messageId: newMessageId(),
@@ -141,9 +142,6 @@ export function useComposerResume(input: ComposerResumeInput) {
           dispatchMode: "start",
         },
       });
-      if (turnResult._tag === "Failure" || !hasHeldQueuedRuns) return turnResult;
-      clearUsageLimitsFor(routeThreadKey);
-      return resumeThreadQueue({ environmentId, input: { threadId } });
     };
     const result = await resume();
     if (result._tag === "Failure") {

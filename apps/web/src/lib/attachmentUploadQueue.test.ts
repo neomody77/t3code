@@ -497,6 +497,25 @@ describe("attachmentUploadQueue", () => {
     );
   });
 
+  it("verifies a restored image after reconnect instead of uploading it twice", async () => {
+    const image = {
+      ...makeImage("restored"),
+      uploadedAttachmentId: "uploaded-image",
+      uploadEnvironmentId: firstEnvironment,
+    };
+    const input = { environmentId: firstEnvironment, image };
+    mocks.executeAtomQuery.mockRejectedValueOnce(new Error("offline"));
+    startAttachmentUpload(input);
+    await awaitAttachmentUploads([image.id]);
+    expect(readAttachmentUpload(image.id)?.status).toBe("failed");
+    retryAttachmentUpload(input);
+    await awaitAttachmentUploads([image.id]);
+    expect(
+      getUploadedAttachments({ environmentId: firstEnvironment, images: [image] }),
+    ).toMatchObject([{ type: "image", id: "uploaded-image" }]);
+    expect(TestXmlHttpRequest.requests).toHaveLength(0);
+  });
+
   it("uploads images immediately and sends attachment references", async () => {
     const image = {
       ...makeImage("image-1"),

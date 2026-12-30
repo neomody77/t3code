@@ -38,6 +38,7 @@ export function useForceStopThread(environmentId: EnvironmentId) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
+        data: { copyThreadId: threadId },
         title: m(msg("Could not force stop the agent")),
         description: thrownErrorMessage(error, m) ?? undefined,
       });

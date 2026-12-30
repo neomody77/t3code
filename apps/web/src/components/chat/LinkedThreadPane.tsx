@@ -12,6 +12,8 @@ import {
   useConnectLinkedEnvironment,
   useLinkedThreadView,
 } from "../../state/linkedThreadView";
+import { cn } from "../../lib/utils";
+import { WORKSPACE_SURFACE_CARD_CLASS } from "../ui/sidebar";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -186,6 +188,12 @@ export function LinkedThread(props: {
           gt("Thread on {label}", { label }),
         ),
       )}
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          panelRef === null && WORKSPACE_SURFACE_CARD_CLASS,
+        )}
+      >
       {projection === null ? (
         <>
           <div className="chat-composer-lane min-h-0 flex-1 overflow-y-auto py-3">
@@ -252,6 +260,7 @@ export function LinkedThread(props: {
           )}
         </ReadOnlyThreadTimeline>
       )}
+      </div>
     </div>
   );
 }

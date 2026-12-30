@@ -466,6 +466,59 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
+const EMPTY_SUBAGENT_SHELLS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+const EMPTY_SUBAGENT_SHELLS_ATOM = Atom.make(EMPTY_SUBAGENT_SHELLS);
+
+export function useDescendantSubagentShells(
+  ref: ScopedThreadRef | null,
+): ReadonlyArray<OrchestrationV2ThreadShell> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_SUBAGENT_SHELLS_ATOM
+      : environmentThreadShells.descendantSubagentsAtom(ref),
+  );
+}
+
+const EMPTY_NODE_ID_SET: ReadonlySet<NodeId> = new Set();
+const EMPTY_NODE_ID_SET_ATOM = Atom.make(EMPTY_NODE_ID_SET);
+
+const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const subagents = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents;
+    if (!subagents) return EMPTY_NODE_ID_SET;
+    const reopened = new Set<NodeId>();
+    for (const task of subagents) {
+      if (task.childThreadId !== null || task.remoteChild === undefined) continue;
+      if (task.status !== "completed" && task.status !== "failed" && task.status !== "cancelled") {
+        continue;
+      }
+      const remote = get(
+        environmentThreadShells.quietThreadShellAtom({
+          environmentId: task.remoteChild.environmentId,
+          threadId: task.remoteChild.threadId,
+        }),
+      );
+      if (
+        remote !== null &&
+        (remote.runtime?.status === "running" ||
+          remote.runtime?.status === "starting" ||
+          remote.runtime?.status === "waiting")
+      ) {
+        reopened.add(task.id);
+      }
+    }
+    return reopened.size === 0 ? EMPTY_NODE_ID_SET : reopened;
+  }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
+});
+
+/** Remote tasks that finished but whose thread on a connected environment is at work again. */
+export function useReopenedRemoteTasks(ref: ScopedThreadRef | null): ReadonlySet<NodeId> {
+  return useAtomValue(
+    ref === null ? EMPTY_NODE_ID_SET_ATOM : reopenedRemoteTasksAtomFamily(threadKey(ref)),
+  );
+}
+
 interface SubagentChild {
   readonly threadId: ThreadId;
   /** Set when the task ran on a linked environment, which holds its thread. */

@@ -1,3 +1,6 @@
+import { ClientDiagnosticsSettings } from "./ClientDiagnosticsSettings";
+import { formatSendLog } from "@t3tools/client-runtime/operations/sendLog";
+import { clearSendLog, readSendLog } from "../../sendLogStore";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProcessSignalActions } from "./ProcessSignalActions";
@@ -37,7 +40,7 @@ import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useCopyToClipboard, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -774,6 +777,52 @@ function DiagnosticsRefreshButton({
   );
 }
 
+function LocalSendDiagnostics() {
+  const gt = useGT();
+  const copyLog = async () => {
+    try {
+      const text = formatSendLog(await readSendLog());
+      if (!text) {
+        toastManager.add({ type: "info", title: gt("The send log is empty.") });
+        return;
+      }
+      await writeTextToClipboard(text);
+      toastManager.add({ type: "success", title: gt("Copied") });
+    } catch {
+      toastManager.add({ type: "error", title: gt("Could not copy the send log.") });
+    }
+  };
+  const clearLog = async () => {
+    try {
+      await clearSendLog();
+      toastManager.add({ type: "success", title: gt("Send log cleared.") });
+    } catch {
+      toastManager.add({ type: "error", title: gt("Could not clear the send log.") });
+    }
+  };
+  return (
+    <SettingsSection
+      title={gt("Local send log")}
+      headerAction={
+        <div className="flex flex-wrap gap-1.5">
+          <Button variant="outline" size="sm" onClick={copyLog}>
+            {gt("Copy JSONL")}
+          </Button>
+          <Button variant="outline" size="sm" onClick={clearLog}>
+            {gt("Clear")}
+          </Button>
+        </div>
+      }
+    >
+      <p className="px-3 py-3 text-sm text-muted-foreground sm:px-4">
+        {gt(
+          "The last 5,000 send events across environments on this device include IDs and timestamps, without message content.",
+        )}
+      </p>
+    </SettingsSection>
+  );
+}
+
 export function DiagnosticsSettingsPanel() {
   const { environment } = useSettingsScope();
   // Signals and pending UI state belong to one environment, so a scope switch starts fresh.
@@ -991,9 +1040,11 @@ function DiagnosticsSettingsBody() {
   if (!canReadDiagnostics) {
     return (
       <SettingsPageContainer>
+        <ClientDiagnosticsSettings />
+        <LocalSendDiagnostics />
         <p className="text-sm text-muted-foreground">
           {environmentId === null
-            ? gt("Connect an environment to see diagnostics.")
+            ? gt("Connect an environment to see server diagnostics.")
             : diagnosticsAccess.isPending
               ? gt("Checking diagnostics access…")
               : diagnosticsAccess.error}
@@ -1004,6 +1055,8 @@ function DiagnosticsSettingsBody() {
 
   return (
     <SettingsPageContainer width="expanded" className="gap-10">
+      <ClientDiagnosticsSettings />
+      <LocalSendDiagnostics />
       <ResourceTelemetryDiagnostics environmentId={environmentId} />
 
       <SettingsSection

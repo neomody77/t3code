@@ -18,7 +18,7 @@ import {
 import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { SidebarInset } from "../ui/sidebar";
+import { SidebarInset, WorkspaceSurfaceCard } from "../ui/sidebar";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -138,14 +138,14 @@ export function WorkflowsPage() {
         {/* Below md there is room for one thing, and an open pane is that thing. */}
         <div
           className={cn(
-            "min-h-0 min-w-0 flex-1 flex-col bg-background",
+            "min-h-0 min-w-0 flex-1 flex-col bg-background md:bg-sidebar",
             paneOpen ? "hidden md:flex" : "flex",
           )}
         >
           <WorkspacePageHeader
             electron={isElectron}
             reserveNativeControls={!paneOpen}
-            className="border-b"
+            className="border-b md:border-b-0"
           >
             <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="flex-1">
               <WorkspaceBreadcrumbItem current={!editing}>
@@ -246,6 +246,7 @@ export function WorkflowsPage() {
               </Button>
             )}
           </WorkspacePageHeader>
+          <WorkspaceSurfaceCard>
           {editing && fileEnvironmentId !== null ? (
             <Suspense
               fallback={
@@ -308,11 +309,12 @@ export function WorkflowsPage() {
               }
             />
           )}
+          </WorkspaceSurfaceCard>
         </div>
         {environmentId === null || !paneOpen ? null : (
           <aside
             aria-label={gt("Beside the run")}
-            className="min-h-0 w-full shrink-0 bg-background md:w-1/2 md:max-w-2xl md:border-s"
+            className="min-h-0 w-full shrink-0 bg-background md:w-1/2 md:max-w-2xl md:bg-sidebar"
           >
             <WorkflowPane
               environmentId={environmentId}

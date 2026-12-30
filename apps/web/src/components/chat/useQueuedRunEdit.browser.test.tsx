@@ -301,6 +301,13 @@ describe("useQueuedRunEdit", () => {
       mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
       mocks.promoteQueuedRun.mockResolvedValue({ _tag: "Success" });
       const activeRun = RunId.make("run-active");
+      mocks.editQueuedRun.mockImplementationOnce(async () => {
+        appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
+          { id: RunId.make("successor"), status: "running", activeAttemptId: "attempt-2" },
+          { id: RUN, status: "queued" },
+        ]);
+        return { _tag: "Success" };
+      });
       appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
         { id: activeRun, status: "running", activeAttemptId: "attempt-1" },
         { id: RUN, status: "queued" },
@@ -315,7 +322,12 @@ describe("useQueuedRunEdit", () => {
       }
       expect(mocks.promoteQueuedRun).toHaveBeenCalledExactlyOnceWith({
         environmentId: ENV,
-        input: { threadId: THREAD_A.threadId, queuedRunId: RUN, targetRunId: activeRun },
+        input: {
+          threadId: THREAD_A.threadId,
+          queuedRunId: RUN,
+          messageId: MessageId.make("message-1"),
+          targetRunId: activeRun,
+        },
       });
       expect(mocks.editQueuedRun.mock.invocationCallOrder[0]).toBeLessThan(
         mocks.promoteQueuedRun.mock.invocationCallOrder[0]!,

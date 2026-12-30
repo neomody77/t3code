@@ -35,6 +35,7 @@ export function ThreadLinkPrompt({ threadRef }: { readonly threadRef: ScopedThre
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef.threadId },
             title: m(msg("Could not open the linked prompt")),
             description: parsed.error,
           }),

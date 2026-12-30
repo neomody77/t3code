@@ -1,3 +1,4 @@
+import { devicePanelEnabled, hostedBrowserEnabled } from "../../lib/coreWorkbench";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -238,6 +239,7 @@ function watchEnvironmentDevices(environmentId: EnvironmentId): () => void {
  * agent in a background thread can open either.
  */
 export function startAgentOpenedPreviews(): () => void {
+  if (!devicePanelEnabled && !hostedBrowserEnabled) return () => {};
   const followed = new Map<string, () => void>();
   const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
     for (const [threadKey, threadRef] of refs) {

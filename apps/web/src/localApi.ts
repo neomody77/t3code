@@ -7,6 +7,7 @@ import type {
 import { msg } from "gt-react";
 
 import { isWebUrl } from "./browser/webUrl";
+import { getNativeMacBridge } from "./connection/nativeMacBridge";
 import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
@@ -18,8 +19,16 @@ export function createLocalApi(): LocalApi {
   return {
     dialogs: {
       pickFolder: async (options) => {
-        if (!window.desktopBridge) return null;
-        return window.desktopBridge.pickFolder(options);
+        if (window.desktopBridge) {
+          return window.desktopBridge.pickFolder(options);
+        }
+        const nativeMac = getNativeMacBridge();
+        if (nativeMac?.shell.pickFolder) {
+          return nativeMac.shell.pickFolder(
+            options?.initialPath ? { defaultPath: options.initialPath } : undefined,
+          );
+        }
+        return null;
       },
       confirm: async (message, options?: ConfirmDialogOptions) => {
         return requestConfirmDialog(message, options) ?? false;
@@ -29,6 +38,14 @@ export function createLocalApi(): LocalApi {
       openExternal: async (url) => {
         if (window.desktopBridge) {
           const opened = await window.desktopBridge.openExternal(url);
+          if (!opened) {
+            throw new Error(m(msg("Unable to open link.")));
+          }
+          return;
+        }
+        const nativeMac = getNativeMacBridge();
+        if (nativeMac?.shell.openExternal) {
+          const opened = await nativeMac.shell.openExternal(url);
           if (!opened) {
             throw new Error(m(msg("Unable to open link.")));
           }

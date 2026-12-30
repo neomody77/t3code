@@ -868,7 +868,21 @@ export const layer = Layer.effectContext(
           ),
         })),
     });
+    // Array keys cannot collide with the string keys used by shell snapshots.
+    const promotionsKey = (environmentId: EnvironmentId) => [environmentId, "queued-promotions-v1"];
     const cacheStore = Persistence.EnvironmentCacheStore.of({
+      queuedPromotions: {
+        load: (environmentId) =>
+          readDatabaseValue(database, SHELL_STORE_NAME, promotionsKey(environmentId)).pipe(
+            Effect.map((raw) => (typeof raw === "string" ? Option.some(raw) : Option.none())),
+            Effect.mapError((cause) => persistenceError("load-thread", cause)),
+          ),
+        save: (environmentId, payload) =>
+          (payload === null
+            ? removeDatabaseValue(database, SHELL_STORE_NAME, promotionsKey(environmentId))
+            : writeDatabaseValue(database, SHELL_STORE_NAME, promotionsKey(environmentId), payload)
+          ).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause))),
+      },
       loadShell: Effect.fn("Persistence.EnvironmentCacheStore.loadShell")(function (environmentId) {
         return readDatabaseValue(database, SHELL_STORE_NAME, environmentId).pipe(
           Effect.tap(() => Effect.promise(() => projectFaviconCache.hydrate())),
@@ -1086,6 +1100,7 @@ export const layer = Layer.effectContext(
           [
             Effect.promise(() => projectFaviconCache.clearEnvironment(environmentId)),
             removeDatabaseValue(database, SHELL_STORE_NAME, environmentId),
+            removeDatabaseValue(database, SHELL_STORE_NAME, promotionsKey(environmentId)),
             removeDatabaseValuesInRange(
               database,
               THREAD_STORE_NAME,

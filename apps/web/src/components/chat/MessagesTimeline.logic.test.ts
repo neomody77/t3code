@@ -4300,6 +4300,7 @@ describe("linked timeline resources", () => {
           child("d"),
         ],
         expandedRunIds: new Set([runId]),
+        expandedWorkGroupIds: new Set([`agents:${runId}`]),
       });
       if (status === "completed") {
         expect(rows.find((row) => row.id === "a")).toMatchObject({
@@ -5075,6 +5076,126 @@ describe("parent run waiting on foreground subagents", () => {
     id: "live-activity-row",
     createdAt: DateTime.formatIso(at(0)),
   };
+
+  it("invalidates cached Thinking when the same reply grows past an Agent and three steers", () => {
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...base("reply", 1),
+        type: "assistant_message",
+        messageId: MessageId.make("reply"),
+        text: "start",
+        streaming: true,
+        status: "running",
+        completedAt: null,
+      },
+      {
+        ...base("agent", 2),
+        type: "dynamic_tool",
+        toolName: "Agent",
+        input: { run_in_background: false },
+        status: "running",
+        completedAt: null,
+      },
+      ...[3, 4, 5].map((i) => ({
+        ...base(`s${i}`, i),
+        type: "user_message" as const,
+        messageId: MessageId.make(`s${i}`),
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: "steer" as const,
+        text: `s${i}`,
+        attachments: [],
+        status: "completed" as const,
+      })),
+    ];
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item) => ({
+        position: item.ordinal,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    });
+    const input = {
+      timelineEntries,
+      latestRun: {
+        runId,
+        status: "running" as const,
+        startedAt: DateTime.formatIso(at(0)),
+        completedAt: null,
+      },
+      isWorking: true,
+      activeTurnStartedAt: DateTime.formatIso(at(0)),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+    const previous = deriveMessagesTimelineRowsWithState(input);
+    expect(previous.rows.at(-1)).toMatchObject({
+      kind: "thinking",
+      label: "Waiting on a subagent",
+    });
+    const background = timelineEntries.map((entry) => {
+      if (entry.kind !== "work") return entry;
+      const projectedItem = entry.entry.projectedItem;
+      if (projectedItem?.item.type !== "dynamic_tool") return entry;
+      return {
+        ...entry,
+        entry: {
+          ...entry.entry,
+          projectedItem: {
+            ...projectedItem,
+            item: { ...projectedItem.item, input: { run_in_background: true } },
+          },
+        },
+      };
+    });
+    expect(deriveMessagesTimelineRows({ ...input, timelineEntries: background }).at(-1)).toEqual(
+      thinking,
+    );
+    const resumed = timelineEntries.map((entry) =>
+      entry.kind === "message" && entry.message.role === "assistant"
+        ? {
+            ...entry,
+            message: {
+              ...entry.message,
+              text: "start continued",
+              updatedAt: DateTime.formatIso(at(6)),
+            },
+          }
+        : entry,
+    );
+    for (const entries of [resumed, resumed.filter((entry) => entry.kind === "message")]) {
+      const next = { ...input, timelineEntries: entries };
+      const rows = deriveMessagesTimelineRowsWithState(next, previous).rows;
+      expect(rows).toEqual(deriveMessagesTimelineRows(next));
+      expect(rows.some((row) => row.kind === "thinking")).toBe(false);
+    }
+    const failed = resumed.slice(0, 2).map((entry) =>
+      entry.kind === "work"
+        ? {
+            ...entry,
+            entry: { ...entry.entry, toolLifecycleStatus: "failed" as const },
+          }
+        : entry,
+    );
+    const afterFailure = deriveMessagesTimelineRows({ ...input, timelineEntries: failed });
+    expect(afterFailure.some((row) => row.kind === "thinking")).toBe(false);
+    expect(afterFailure.some((row) => row.kind === "work" && row.id === failed[1]!.id)).toBe(true);
+    for (const status of ["interrupted", "failed", "cancelled"] as const)
+      expect(
+        deriveMessagesTimelineRows({ ...input, latestRun: { ...input.latestRun, status } }).some(
+          (row) => row.kind === "thinking",
+        ),
+      ).toBe(false);
+    expect(
+      deriveMessagesTimelineRows({
+        ...input,
+        pendingApprovalRequestIds: new Set(["approval" as never]),
+      }).some((row) => row.kind === "thinking"),
+    ).toBe(false);
+  });
 
   it("names the running children while the open run has done nothing since launching them", () => {
     expect(liveRow([])).toEqual({ ...thinking, label: "Waiting on 2 subagents" });

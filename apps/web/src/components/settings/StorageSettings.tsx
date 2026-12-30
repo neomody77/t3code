@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import type {
   StorageCleanupReport,
   StorageCleanupSettings,
@@ -926,6 +927,7 @@ export function StorageCleanupSections() {
   return (
     <>
       {databaseStorageNotice}
+      {builtinGitEnabled ? <CleanupSection /> : null}
       <SettingsSection id="storage-artifacts" title={gt("Artifacts and logs")}>
         <AnimatedHeight>
           <SettingsRow
@@ -966,7 +968,6 @@ export function StorageCleanupSections() {
           />
         </AnimatedHeight>
       </SettingsSection>
-      <CleanupSection />
     </>
   );
 }

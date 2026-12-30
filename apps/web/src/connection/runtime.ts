@@ -7,6 +7,7 @@ import {
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Socket from "effect/socket/Socket";
 import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
@@ -14,6 +15,8 @@ import { isGuestPage } from "../guestPage";
 import * as Runtime from "../lib/runtime";
 import * as BackgroundActivityReporter from "../lib/backgroundActivityReporter";
 import * as ConnectionPlatform from "./platform";
+import { transportDebugEnabled } from "./transportDebug";
+import { debugRpcSelector, selectRpcWebSocket } from "./rpcChannel";
 
 const layerProvidedConnectionPlatform = ConnectionPlatform.layer.pipe(Layer.provide(Runtime.layer));
 
@@ -32,13 +35,24 @@ type ConnectionLayerSource =
   | typeof BackgroundActivityReporter.layerObserver
   | typeof BackgroundActivityReporter.layer;
 
+function clientConnection(select: ReturnType<typeof debugRpcSelector>) {
+  return Connection.layerWithOptions({
+    selectRpcWebSocket: select,
+    environmentThemes: true,
+    usageLimitSources: true,
+    usageLimitsCommand: true,
+  });
+}
+
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   Layer.provideMerge(
-    Connection.layerWithOptions({
-      environmentThemes: true,
-      usageLimitSources: true,
-      usageLimitsCommand: true,
-    }),
+    transportDebugEnabled()
+      ? Layer.unwrap(
+          Effect.map(Socket.WebSocketConstructor, (construct) =>
+            clientConnection(debugRpcSelector(construct)),
+          ),
+        )
+      : clientConnection(selectRpcWebSocket),
   ),
   Layer.provideMerge(
     Layer.mergeAll(

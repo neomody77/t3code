@@ -3,7 +3,9 @@ import { useState } from "react";
 import { type ComposerSubmissionIntent } from "../../composer-logic";
 import { type SessionPhase, type Thread } from "../../types";
 import {
+  acceptComposerDispatch,
   createLocalDispatchSnapshot,
+  isComposerDispatchBusy,
   hasServerAcknowledgedLocalDispatch,
   type LocalDispatchSnapshot,
 } from "../ChatView.logic";
@@ -35,14 +37,18 @@ export function useLocalDispatchState(input: {
     threadError: input.threadError,
   });
   const activeLocalDispatch = serverAcknowledgedLocalDispatch ? null : localDispatch;
+  const acknowledgeComposerDispatch = (messageId: MessageId) => {
+    setLocalDispatch((current) => acceptComposerDispatch(current, messageId));
+  };
   const beginLocalDispatch = (options?: {
+    composerMessageId?: MessageId;
     preparingWorktree?: boolean;
     submissionIntent?: ComposerSubmissionIntent;
   }) => {
     const preparingWorktree = Boolean(options?.preparingWorktree);
     setLocalDispatch((current) => {
       const active = serverAcknowledgedLocalDispatch ? null : current;
-      if (active) {
+      if (active && !active.dispatchAccepted && !options?.composerMessageId) {
         const submissionIntent = options?.submissionIntent ?? active.submissionIntent;
         return active.preparingWorktree === preparingWorktree &&
           active.submissionIntent === submissionIntent
@@ -58,6 +64,8 @@ export function useLocalDispatchState(input: {
   };
 
   return {
+    acknowledgeComposerDispatch,
+    isComposerSendBusy: isComposerDispatchBusy(activeLocalDispatch),
     beginLocalDispatch,
     resetLocalDispatch,
     localDispatchStartedAt: activeLocalDispatch?.startedAt ?? null,

@@ -1,4 +1,5 @@
 import { T, Var, msg, useGT, useMessages } from "gt-react";
+import { textDirection } from "~/textDirection";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -11,10 +12,17 @@ import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { environmentThreadDetails } from "../../state/threads";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  providersIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "../../state/server";
 import { MiddleTruncate } from "../ui/middle-truncate";
+import ChatMarkdown from "../ChatMarkdown";
+import { sliceThoughtPreviewSource, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
-import { WorkLogRow } from "./WorkLog";
+import { TimelineRowCtx } from "./timelineRowContext";
+import { WorkLogButton, WorkLogRow } from "./WorkLog";
 import {
   resolveHandoffEndpoints,
   type HandoffEndpoints,
@@ -43,7 +51,9 @@ import {
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   BotIcon,
+  CheckIcon,
   ChevronRightIcon,
+  XIcon,
   CircleStopIcon,
   ArrowRightLeftIcon,
   ArrowRightIcon,
@@ -52,7 +62,8 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
+import { Spinner } from "../ui/spinner";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
@@ -66,6 +77,7 @@ import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
+import { subagentStatusVisual } from "./subagentStatusVisual";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
@@ -75,6 +87,7 @@ export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 export function V2LifecycleRow(props: {
   readonly item: OrchestrationV2TurnItem;
   readonly environmentId: EnvironmentId;
+  readonly local?: boolean | undefined;
   readonly resourceSummary?: boolean | undefined;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
   readonly onOpenThread: (
@@ -148,7 +161,7 @@ export function V2LifecycleRow(props: {
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
-        icon={<T3Wordmark className="size-4 text-icon-muted" aria-hidden />}
+        icon={<T3Wordmark className="size-4 text-icon-muted" />}
         label={
           item.title ? (
             <T>
@@ -175,52 +188,15 @@ export function V2LifecycleRow(props: {
   }
   if (item.type === "subagent") {
     return (
-      <SubagentTimelineLink
+      <SubagentTurnItemLink
         parentRef={scopeThreadRef(props.environmentId, item.threadId)}
-        subagentId={item.subagentId}
-        providerInstanceId={item.providerInstanceId}
-        origin={item.origin}
-        status={item.status}
-        driver={item.driver}
-        title={formatSubagentDisplayTitle(item.title ?? gt("Subagent"))}
-        result={item.result}
-        progress={item.progress}
-        startedAt={item.startedAt}
-        completedAt={item.completedAt}
-        threadId={item.childThreadId}
-        remote={item.remoteChild}
+        item={item}
+        local={props.local}
         onOpenThread={props.onOpenThread}
       />
     );
   }
   return null;
-}
-
-const STATUS_VISUALS: Record<
-  OrchestrationV2TurnItem["status"],
-  { dotClass: string; label: string }
-> = {
-  pending: { dotClass: "bg-info", label: msg("Queued", { $context: "subagent status" }) },
-  running: { dotClass: "bg-info", label: msg("Running", { $context: "subagent status" }) },
-  waiting: { dotClass: "bg-info", label: msg("Waiting", { $context: "subagent status" }) },
-  idle: {
-    dotClass: "bg-muted-foreground/50",
-    label: msg("Idle · resumable", { $context: "subagent status" }),
-  },
-  completed: { dotClass: "bg-success", label: msg("Completed", { $context: "subagent status" }) },
-  failed: { dotClass: "bg-destructive", label: msg("Failed", { $context: "subagent status" }) },
-  cancelled: {
-    dotClass: "bg-muted-foreground/60",
-    label: msg("Stopped", { $context: "subagent status" }),
-  },
-  interrupted: {
-    dotClass: "bg-muted-foreground/60",
-    label: msg("Stopped", { $context: "subagent status" }),
-  },
-};
-
-function subagentStatusVisual(status: OrchestrationV2TurnItem["status"]) {
-  return STATUS_VISUALS[status];
 }
 
 const SETTLED_SUBAGENT_STATUSES = new Set<OrchestrationV2TurnItem["status"]>([
@@ -246,6 +222,7 @@ function SubagentAvatar({
   showBadge,
   anyInstanceBadge,
   status,
+  plain,
   className,
 }: {
   driver?: ProviderDriverKind | undefined;
@@ -255,13 +232,16 @@ function SubagentAvatar({
   showBadge: boolean;
   anyInstanceBadge: boolean;
   status?: OrchestrationV2TurnItem["status"] | undefined;
+  plain?: boolean | undefined;
   className?: string;
 }) {
   return (
     <span
       aria-hidden
       className={cn(
-        "relative inline-flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 bg-muted ring-2 ring-background",
+        "relative inline-flex shrink-0 items-center justify-center",
+        plain && showBadge ? "h-6 min-w-6 pl-1" : "size-6",
+        !plain && "rounded-full border border-border/70 bg-muted ring-2 ring-background",
         className,
       )}
     >
@@ -274,10 +254,11 @@ function SubagentAvatar({
           showBadge={showBadge}
           size="compact"
           className="z-auto"
-          iconClassName="size-3.5"
+          iconClassName={plain ? "size-4" : "size-3.5"}
+          indicatorBackground={plain ? "var(--background)" : "var(--card)"}
         />
       ) : (
-        <BotIcon className="size-3.5 text-muted-foreground" />
+        <BotIcon className={plain ? "size-4 text-icon-muted" : "size-3.5 text-muted-foreground"} />
       )}
       {status ? (
         <span
@@ -306,18 +287,18 @@ export function EnvironmentSubagentAvatar({
   /** A task in a linked environment runs a provider instance there; its driver here is only a label. */
   remote?: OrchestrationV2RemoteTaskChild | undefined;
   status?: OrchestrationV2TurnItem["status"] | undefined;
+  plain?: boolean | undefined;
 }) {
   const providerEnvironmentId = remote?.environmentId ?? environmentId;
-  const providersAtom = serverEnvironment.providersValueAtom(providerEnvironmentId);
+  const providersAtom = providersIgnoringCheckedAtAtom(providerEnvironmentId);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(providerEnvironmentId));
-  const entries = (providers: ReadonlyArray<ServerProvider> | null | undefined) => {
-    const derived = deriveProviderInstanceEntries(providers ?? []);
+  const entries = (providers: ReadonlyArray<ServerProvider>) => {
+    const derived = deriveProviderInstanceEntries(providers);
     return settings ? brandProviderInstanceEntries(derived, settings) : derived;
   };
   const providerDriver = useAtomValue(
     providersAtom,
-    (providers) =>
-      providers?.find((provider) => provider.instanceId === providerInstanceId)?.driver,
+    (providers) => providers.find((provider) => provider.instanceId === providerInstanceId)?.driver,
   );
   const displayName = useAtomValue(
     providersAtom,
@@ -340,7 +321,7 @@ export function EnvironmentSubagentAvatar({
   const iconUrl = useAtomValue(
     providersAtom,
     (providers) =>
-      providers?.find((provider) => provider.instanceId === providerInstanceId)?.iconUrl,
+      providers.find((provider) => provider.instanceId === providerInstanceId)?.iconUrl,
   );
   return (
     <SubagentAvatar
@@ -432,6 +413,40 @@ export function SubagentNotificationLink(props: {
   );
 }
 
+export function SubagentTurnItemLink({
+  parentRef,
+  item,
+  local = true,
+  onOpenThread,
+}: {
+  parentRef: ScopedThreadRef;
+  item: Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+  local?: boolean | undefined;
+  onOpenThread: Parameters<typeof SubagentTimelineLink>[0]["onOpenThread"];
+}) {
+  const gt = useGT();
+  return (
+    <SubagentTimelineLink
+      parentRef={parentRef}
+      subagentId={item.subagentId}
+      providerInstanceId={item.providerInstanceId}
+      origin={item.origin}
+      status={item.status}
+      driver={item.driver}
+      title={formatSubagentDisplayTitle(item.title || gt("Subagent"))}
+      result={item.result}
+      progress={item.progress}
+      startedAt={item.startedAt}
+      completedAt={item.completedAt}
+      threadId={item.childThreadId}
+      remote={item.remoteChild}
+      inlineItem={item}
+      local={local}
+      onOpenThread={onOpenThread}
+    />
+  );
+}
+
 function SubagentTimelineLink(props: {
   readonly parentRef: ScopedThreadRef;
   readonly subagentId: NodeId;
@@ -447,6 +462,8 @@ function SubagentTimelineLink(props: {
   readonly threadId: ThreadId | null;
   /** The thread in a linked environment that runs this task, when it runs there. */
   readonly remote?: OrchestrationV2RemoteTaskChild | undefined;
+  readonly inlineItem?: Extract<OrchestrationV2TurnItem, { type: "subagent" }> | undefined;
+  readonly local?: boolean | undefined;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -465,7 +482,8 @@ function SubagentTimelineLink(props: {
   const remote = props.remote ?? agent?.remoteChild;
   const gt = useGT();
   const m = useMessages();
-  const threadId = props.threadId;
+  const timelineCtx = use(TimelineRowCtx);
+  const threadId = props.threadId ?? agent?.childThreadId ?? null;
   // A task in a linked environment opens there, or read-only through this one.
   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
   const trigger = useSideThreadTrigger();
@@ -477,9 +495,19 @@ function SubagentTimelineLink(props: {
       : (remoteOpener?.open ?? null);
   // A task on a connected linked environment opens there, on the main screen only.
   const panel = threadId !== null || remoteOpener?.mode === "linked";
+  const canInspectNative =
+    open === null &&
+    props.origin === "provider_native" &&
+    threadId === null &&
+    !remote &&
+    props.inlineItem !== undefined &&
+    timelineCtx !== null;
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const statusLabel = props.event?.label ?? m(subagentStatusVisual(liveStatus).label);
+  const request = !props.event && threadId ? timelineCtx?.subagentRequests?.get(threadId) : undefined;
+  const attention =
+    request === "approval" ? gt("Needs approval") : request ? gt("Needs input") : null;
+  const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
@@ -491,98 +519,121 @@ function SubagentTimelineLink(props: {
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
   };
-  const content = (
-    <>
+  const tooltip = (
+    <SubagentTimelineTooltip
+      {...props}
+      threadId={threadId}
+      remote={remote}
+      elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
+      model={agent?.model ?? null}
+      modelSelection={agent?.modelSelection}
+      status={liveStatus}
+      result={agent?.result ?? props.result}
+      progress={agent?.progress ?? props.progress}
+    />
+  );
+  const row = {
+    "data-v2-item-type": "subagent",
+    "aria-description": statusLabel,
+    icon: (
       <EnvironmentSubagentAvatar
         environmentId={props.parentRef.environmentId}
         providerInstanceId={props.providerInstanceId}
         driver={props.driver}
         remote={remote}
-        status={status ?? undefined}
+        plain
       />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <span className="min-w-0 truncate text-xs font-medium text-foreground">
-            {props.title}
+    ),
+    label: (
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span
+          className="min-w-0 truncate font-medium text-foreground"
+          dir={textDirection(props.title)}
+        >
+          {props.title}
+        </span>
+        {remote !== undefined ? (
+          <span className="max-w-1/3 truncate text-muted-foreground">
+            {gt("on {environment}", { environment: remote.label })}
           </span>
-          {remote !== undefined ? (
-            <span className="shrink-0 text-xs text-muted-foreground">
-              {gt("on {environment}", { environment: remote.label })}
-            </span>
-          ) : null}
-        </span>
-        <span
-          className={cn(
-            "block text-2xs leading-relaxed",
-            failed ? "text-destructive" : "text-muted-foreground",
-          )}
-        >
-          {detail === null ? (
-            statusLabel
-          ) : detail.includes("/") && !detail.includes(" ") ? (
-            <MiddleTruncate value={detail} showTitle={false} className="flex" />
-          ) : (
-            <span className="block truncate">{detail}</span>
-          )}
-        </span>
+        ) : null}
+        {attention ? (
+          <span className="shrink-0 text-xs text-warning-foreground">{attention}</span>
+        ) : detail !== null && detail !== props.title && detail !== statusLabel ? (
+          <span className={cn("min-w-0 flex-1 truncate", failed && "text-destructive-foreground")}>
+            {detail.includes("/") && !detail.includes(" ") ? (
+              <MiddleTruncate value={detail} showTitle={false} className="flex" />
+            ) : (
+              <ChatMarkdown
+                inline
+                text={sliceThoughtPreviewSource(rawDetail ?? detail)}
+                cwd={undefined}
+                parseRawHtml={false}
+                extensions={thoughtPreviewMarkdown(detail)}
+              />
+            )}
+          </span>
+        ) : null}
       </span>
-      {detail !== null && (props.event !== undefined || status !== "completed") ? (
-        <span
-          className={cn("shrink-0 text-xs", failed ? "text-destructive" : "text-muted-foreground")}
-        >
-          {statusLabel}
-        </span>
-      ) : null}
-      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-        {props.event ? props.event.timestamp : <SubagentElapsed agent={timing} />}
+    ),
+    trailing: (
+      <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+        {props.event ? (
+          <>
+            <span className={cn(failed && "text-destructive-foreground")}>{statusLabel}</span>
+            {props.event.timestamp}
+          </>
+        ) : (
+          <>
+            <AgentElapsed agent={timing} />
+            {failed ? (
+              <XIcon aria-hidden className="size-3.5 text-destructive" />
+            ) : liveStatus === "completed" ? (
+              <CheckIcon aria-hidden className="size-3.5 text-success" />
+            ) : settled || liveStatus === "idle" ? (
+              <CircleStopIcon aria-hidden className="size-3.5" />
+            ) : (
+              <Spinner size="sm" tone="muted" aria-label={statusLabel} />
+            )}
+          </>
+        )}
+        {open !== null || canInspectNative ? (
+          <ChevronRightIcon
+            aria-hidden
+            className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/timeline-row:text-foreground"
+          />
+        ) : null}
       </span>
-      {open !== null ? (
-        <ChevronRightIcon
-          aria-hidden
-          className="size-3.5 shrink-0 text-muted-foreground/60 transition-colors group-hover/subagent:text-foreground"
-        />
-      ) : null}
-    </>
-  );
-  const className =
-    "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
+    ),
+  };
   return (
     <Tooltip>
       <TooltipTrigger
         delay={200}
         render={
-          open === null ? (
-            <div data-v2-item-type="subagent" aria-description={statusLabel} className={className}>
-              {content}
-            </div>
-          ) : (
-            <button
-              type="button"
-              data-v2-item-type="subagent"
+          open !== null ? (
+            <WorkLogButton
+              {...row}
               aria-label={gt("Open {title}", { title: props.title })}
-              aria-description={statusLabel}
               {...trigger(open, { panel })}
-              className={cn(
-                className,
-                "cursor-pointer transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-              )}
-            >
-              {content}
-            </button>
+            />
+          ) : canInspectNative ? (
+            <WorkLogButton
+              {...row}
+              aria-label={gt("Inspect {title}", { title: props.title })}
+              onClick={() =>
+                timelineCtx.openInlineDetails({
+                  item: props.inlineItem!,
+                  local: props.local ?? true,
+                })
+              }
+            />
+          ) : (
+            <WorkLogRow {...row} tabIndex={0} />
           )
         }
       />
-      <ThreadHoverCardPopup>
-        <SubagentTimelineTooltip
-          {...props}
-          elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
-          model={agent?.model ?? null}
-          modelSelection={agent?.modelSelection}
-          status={liveStatus}
-          result={agent?.result ?? props.result}
-          progress={agent?.progress ?? props.progress}
-        />
-      </ThreadHoverCardPopup>
+      <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
     </Tooltip>
   );
 }
@@ -596,26 +647,35 @@ function SubagentTimelineTooltip(
 ) {
   const environmentId = props.parentRef.environmentId;
   // Read providers only in the open popup to avoid per-row subscriptions.
-  const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const providers = useAtomValue(
+    providersIgnoringCheckedAtAtom(props.remote?.environmentId ?? environmentId),
+  );
   const parent = useThreadShell(props.parentRef)?.source;
-  const child = useThreadShell(
-    props.threadId ? scopeThreadRef(environmentId, props.threadId) : null,
-  )?.source;
+  const childRef = props.threadId
+    ? scopeThreadRef(environmentId, props.threadId)
+    : props.remote
+      ? scopeThreadRef(props.remote.environmentId, props.remote.threadId)
+      : null;
+  const child = useThreadShell(childRef)?.source;
+  const modelSelection =
+    props.modelSelection ?? (props.origin === "app_owned" ? child?.modelSelection : undefined);
+  const providerInstanceId = modelSelection?.instanceId ?? props.providerInstanceId;
   const parentProject = useProject(
     parent ? scopeProjectRef(environmentId, parent.projectId) : null,
   );
-  const childProject = useProject(child ? scopeProjectRef(environmentId, child.projectId) : null);
+  const childProject = useProject(
+    child && childRef ? scopeProjectRef(childRef.environmentId, child.projectId) : null,
+  );
   return (
     <SubagentTooltipContent
       title={formatSubagentDisplayTitle(child?.title ?? props.title)}
       model={props.model}
-      providerInstanceId={props.providerInstanceId}
+      providerInstanceId={providerInstanceId}
       origin={props.origin}
-      modelSelection={props.modelSelection}
-      provider={providers.find((provider) => provider.instanceId === props.providerInstanceId)}
+      modelSelection={modelSelection}
+      provider={providers.find((provider) => provider.instanceId === providerInstanceId)}
       providers={providers}
-      driver={props.driver}
+      driver={props.remote === undefined ? props.driver : undefined}
       elapsed={props.elapsed}
       status={props.status}
       result={props.result}
@@ -636,8 +696,7 @@ function EnvironmentHandoffRow({
   readonly endpoints: HandoffEndpoints;
   readonly failed: boolean;
 }) {
-  const providers =
-    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   return <HandoffRow {...props} environmentId={environmentId} providers={providers} />;
 }
 

@@ -18,7 +18,7 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { Minimize2Icon, XIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -349,7 +349,82 @@ function ExpandedWorkGroupEntries({
 
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
+export function WorkDisclosure({
+  expanded,
+  loading,
+  onToggle,
+  agents,
+  showActiveAgentsInLabel = true,
+  label,
+}: {
+  expanded: boolean;
+  loading?: boolean;
+  onToggle: () => void;
+  agents: Extract<TimelineRow, { kind: "turn-fold" }>["agents"];
+  showActiveAgentsInLabel?: boolean;
+  label: ReactNode;
+}) {
+  const gt = useGT();
+  const count = agents?.running ?? 0;
+  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      data-scroll-anchor-ignore
+      onClick={onToggle}
+      aria-busy={loading}
+      className="flex min-w-0 cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+    >
+      <span>
+        {label}
+        {showActiveAgentsInLabel && !expanded && count > 0
+          ? ` · ${gt(
+              "{count, plural, one {{count} active agent} other {{count} active agents}}",
+              { count },
+            )}`
+          : null}
+      </span>
+      <Chevron className="size-3.5 shrink-0" />
+    </button>
+  );
+}
+
+export function TurnSubagentsButton({
+  agents,
+  onOpen,
+}: {
+  agents: NonNullable<Extract<TimelineRow, { kind: "turn-fold" }>["agents"]>;
+  onOpen: () => void;
+}) {
+  const gt = useGT();
+  const label =
+    agents.running > 0
+      ? gt("{running}/{total} agents", { running: agents.running, total: agents.total })
+      : gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
+          count: agents.total,
+        });
+  return (
+    <button
+      type="button"
+      data-scroll-anchor-ignore
+      data-turn-subagents-trigger
+      aria-label={gt("Open subagents ({summary})", { summary: label })}
+      onClick={onOpen}
+      className={cn(
+        "inline-flex min-h-6 shrink-0 cursor-pointer select-none items-center gap-1 rounded-md px-1.5 text-xs font-medium tabular-nums transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        agents.running > 0 ? "text-info" : "text-muted-foreground",
+      )}
+    >
+      <BotIcon aria-hidden className="size-3.5 shrink-0" />
+      <span>{label}</span>
+      <ChevronRightIcon aria-hidden className="size-3 shrink-0 opacity-70" />
+    </button>
+  );
+}
+
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
+  const { onToggleWorkGroup, onOpenSubagents } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
@@ -365,16 +440,37 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   ) : (
     <T>Working...</T>
   );
+  const agents = row.agents;
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
-      <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-        <span
-          ref={shimmer ? observeVisibleAnimation : undefined}
-          className="relative shrink-0 overflow-hidden whitespace-nowrap"
-        >
-          {label}
-          {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
-        </span>
+      <div
+        className={cn(
+          "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
+          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
+        )}
+      >
+        {agents ? (
+          <>
+            <WorkDisclosure
+              label={label}
+              expanded={agents.expanded}
+              agents={agents}
+              showActiveAgentsInLabel={onOpenSubagents === undefined}
+              onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
+            />
+            {agents.total > 0 && onOpenSubagents ? (
+              <TurnSubagentsButton agents={agents} onOpen={onOpenSubagents} />
+            ) : null}
+          </>
+        ) : (
+          <span
+            ref={shimmer ? observeVisibleAnimation : undefined}
+            className="relative shrink-0 overflow-hidden whitespace-nowrap"
+          >
+            {label}
+            {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
+          </span>
+        )}
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
         ) : null}
@@ -462,7 +558,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         liveAnswerPreview ??
         gt("Thinking")
       }
-      iconName="brain"
+      iconName={row.label === undefined ? "brain" : "bot"}
       iconNode={
         providerStarting === null ? undefined : (
           <ProviderStartingIcon

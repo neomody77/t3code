@@ -270,6 +270,7 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: props.threadId },
           title: m(msg("Could not add {name}", { name: repository.name })),
           description: error instanceof Error ? error.message : String(error),
         }),

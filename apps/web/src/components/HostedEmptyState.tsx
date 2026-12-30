@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 
 import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { getNativeMacBridge } from "~/connection/nativeMacBridge";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useRelayEnvironmentDiscovery } from "../state/environments";
@@ -16,7 +17,8 @@ import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
 import { CloudEnvironmentConnectRows } from "./cloud/CloudEnvironmentConnectList";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
-import { SidebarInset } from "./ui/sidebar";
+import { T3AppIcon } from "./T3AppIcon";
+import { SidebarInset, WorkspaceSurfaceCard } from "./ui/sidebar";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 
 /** Home screen for the hosted app before any computer is added. */
@@ -26,42 +28,45 @@ export function HostedEmptyState() {
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background md:bg-sidebar">
+        <WorkspacePageHeader electron={isElectron} className="border-b border-border md:border-b-0">
+          <div className="flex items-center gap-2 md:hidden">
+            <span className="text-sm font-medium text-foreground">
               {APP_DISPLAY_NAME}
             </span>
           </div>
         </WorkspacePageHeader>
 
-        <Empty className="flex-1">
-          <EmptyHeader>
-            <EmptyTitle>
-              {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
-            </EmptyTitle>
-            <EmptyDescription>
+        <WorkspaceSurfaceCard>
+          <Empty className="flex-1">
+            <EmptyHeader>
+              <T3AppIcon className="mb-3 size-11 rounded-2xl shadow-xs" />
+              <EmptyTitle>
+                {localEnvironmentOff ? <T>This computer is off</T> : <T>No computer connected</T>}
+              </EmptyTitle>
+              <EmptyDescription>
+                {localEnvironmentOff ? (
+                  <T>Turn it back on, or connect a different computer.</T>
+                ) : cloudEnabled ? (
+                  <T>Your agents run on your computer.</T>
+                ) : (
+                  <T>Your agents run on your computer. Start T3 Code there first.</T>
+                )}
+              </EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
               {localEnvironmentOff ? (
-                <T>Turn it back on, or connect a different computer.</T>
-              ) : cloudEnabled ? (
-                <T>Your agents run on your computer.</T>
+                <Button render={<Link to="/settings/connections" />} size="sm">
+                  <T>Open Environments</T>
+                </Button>
               ) : (
-                <T>Your agents run on your computer. Start T3 Code there first.</T>
+                <ol className="w-full space-y-4 text-left">
+                  {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
+                </ol>
               )}
-            </EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            {localEnvironmentOff ? (
-              <Button render={<Link to="/settings/connections" />} size="sm">
-                <T>Open Environments</T>
-              </Button>
-            ) : (
-              <ol className="w-full space-y-4 text-left">
-                {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
-              </ol>
-            )}
-          </EmptyContent>
-        </Empty>
+            </EmptyContent>
+          </Empty>
+        </WorkspaceSurfaceCard>
       </div>
     </SidebarInset>
   );
@@ -165,14 +170,16 @@ function RunOnComputer({ command }: { readonly command: string }) {
         <T>Run on your computer:</T>
       </p>
       <InstallT3Commands command={command} className="mt-2" />
-      <a
-        className="mt-2 inline-block text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
-        href={DESKTOP_DOWNLOAD_URL}
-        target="_blank"
-        rel="noreferrer noopener"
-      >
-        <T>Or download the desktop app</T>
-      </a>
+      {getNativeMacBridge() === undefined ? (
+        <a
+          className="mt-2 inline-block text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          href={DESKTOP_DOWNLOAD_URL}
+          target="_blank"
+          rel="noreferrer noopener"
+        >
+          <T>Or download the desktop app</T>
+        </a>
+      ) : null}
     </>
   );
 }

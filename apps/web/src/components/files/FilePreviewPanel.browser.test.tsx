@@ -183,7 +183,7 @@ function setup() {
   state.assetResources = [];
   state.openedBrowserUrls = [];
   let mints = 0;
-  state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
+  state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.odt?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   return {
     [Symbol.dispose]() {
@@ -238,11 +238,11 @@ function documentPreview(workspaceMutationId: string, fileRevision: string) {
   state.file = null;
   state.assetUrl = {
     _tag: "Success",
-    url: "/assets/report.docx",
+    url: "/assets/report.odt",
     expiresAt: Number.MAX_SAFE_INTEGER,
     fileRevision,
   };
-  return filePreview("report.docx", workspaceMutationId);
+  return filePreview("report.odt", workspaceMutationId);
 }
 
 function deepActiveElement() {
@@ -623,11 +623,38 @@ describe("rendered Markdown task saves", () => {
 });
 
 describe("workspace document previews", () => {
+  it("downloads a workspace Word file without rendering it", async () => {
+    using _settings = setup();
+    state.file = null;
+    state.assetUrl = {
+      _tag: "Success",
+      url: "/assets/report.docx",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: "revision-1",
+    };
+    state.mintUrl.mockResolvedValue("/assets/report.docx");
+    const realFetch = globalThis.fetch;
+    const fetchFile = vi.fn(async (_url: string) => new Response("document"));
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        input === "/assets/report.docx" ? fetchFile(input) : realFetch(input, init),
+      );
+    using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await using screen = await render(filePreview("report.docx", "mutation-1"));
+    await expect.element(screen.getByText("No preview for this file")).toBeInTheDocument();
+    expect(fetchFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+    await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(fetchFile).toHaveBeenCalledWith("/assets/report.docx");
+    expect(click.mock.contexts[0]).toHaveProperty("download", "report.docx");
+  });
+
   it("keeps an unchanged document loaded when another workspace change lands", async () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
     const loaded = preview.element();
 
     await screen.rerender(documentPreview("mutation-2", "revision-1"));
@@ -640,11 +667,11 @@ describe("workspace document previews", () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
     const loaded = preview.element();
 
     state.assetUrl = { _tag: "Loading" };
-    await screen.rerender(filePreview("report.docx", "mutation-1"));
+    await screen.rerender(filePreview("report.odt", "mutation-1"));
     await screen.rerender(documentPreview("mutation-1", "revision-1"));
 
     expect(
@@ -661,23 +688,23 @@ describe("workspace document previews", () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
 
     state.assetUrl = { _tag: "Failure" };
-    await screen.rerender(filePreview("report.docx", "mutation-2"));
+    await screen.rerender(filePreview("report.odt", "mutation-2"));
 
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=2");
   });
 
   it("loads the new bytes when the document itself changes", async () => {
     using _settings = setup();
     await using screen = await render(documentPreview("mutation-1", "revision-1"));
     const preview = screen.getByTestId("office-preview");
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=1");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=1");
 
     await screen.rerender(documentPreview("mutation-2", "revision-2"));
 
-    await expect.element(preview).toHaveTextContent("/assets/report.docx?mint=2");
+    await expect.element(preview).toHaveTextContent("/assets/report.odt?mint=2");
   });
 });
 

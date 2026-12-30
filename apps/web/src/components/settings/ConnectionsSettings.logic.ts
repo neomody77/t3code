@@ -1,3 +1,7 @@
+import {
+  isTailcatPairingUrl,
+  parseTailcatPairingUrl,
+} from "@t3tools/client-runtime/connection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
@@ -252,6 +256,18 @@ export function parsePairingUrlFields(
   const trimmed = input.trim();
   if (!trimmed) return null;
 
+  if (isTailcatPairingUrl(trimmed)) {
+    try {
+      const parsed = parseTailcatPairingUrl(trimmed);
+      return {
+        host: trimmed,
+        pairingCode: parsed.pairingCode,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   try {
     const urlLikeInput =
       /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
@@ -283,14 +299,22 @@ export function parseRemotePairingFields(
     readonly pairingCode: string;
   },
   resolve: MessageResolver = m,
-): {
-  readonly host: string;
-  readonly pairingCode: string;
-} {
+):
+  | { readonly pairingUrl: string }
+  | {
+      readonly host: string;
+      readonly pairingCode: string;
+    } {
+  const trimmedHost = input.host.trim();
+  if (isTailcatPairingUrl(trimmedHost)) {
+    parseTailcatPairingUrl(trimmedHost);
+    return { pairingUrl: trimmedHost };
+  }
+
   const parsedPairingUrl = parsePairingUrlFields(input.host);
   if (parsedPairingUrl) return parsedPairingUrl;
 
-  const host = input.host.trim();
+  const host = trimmedHost;
   const pairingCode = input.pairingCode.trim();
   if (!host) {
     throw new Error(resolve(msg("Enter a backend host.")));

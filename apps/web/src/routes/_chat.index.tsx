@@ -11,7 +11,7 @@ import { sortScopedProjectsForSidebar } from "../components/Sidebar.logic";
 import { Button } from "../components/ui/button";
 import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
-import { SidebarInset } from "../components/ui/sidebar";
+import { SidebarInset, WorkspaceSurfaceCard } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -100,23 +100,25 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      {isElectron ? <WorkspacePageHeader electron /> : null}
-      <Empty className="flex-1">
-        <EmptyHeader className="max-w-md">
-          <EmptyTitle>
-            <T>Couldn’t start a new thread</T>
-          </EmptyTitle>
-          <EmptyDescription>
-            <T>The project is still available. Try opening the draft again.</T>
-          </EmptyDescription>
-          <div className="mt-5 flex justify-center">
-            <Button size="sm" onClick={onRetry}>
-              <RefreshIcon size="md" />
-              <T>Try again</T>
-            </Button>
-          </div>
-        </EmptyHeader>
-      </Empty>
+      <WorkspacePageHeader electron={isElectron} className="hidden md:flex" />
+      <WorkspaceSurfaceCard>
+        <Empty className="flex-1">
+          <EmptyHeader className="max-w-md">
+            <EmptyTitle>
+              <T>Couldn’t start a new thread</T>
+            </EmptyTitle>
+            <EmptyDescription>
+              <T>The project is still available. Try opening the draft again.</T>
+            </EmptyDescription>
+            <div className="mt-5 flex justify-center">
+              <Button size="sm" onClick={onRetry}>
+                <RefreshIcon size="md" />
+                <T>Try again</T>
+              </Button>
+            </div>
+          </EmptyHeader>
+        </Empty>
+      </WorkspaceSurfaceCard>
     </SidebarInset>
   );
 }

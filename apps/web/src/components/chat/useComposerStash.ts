@@ -175,6 +175,7 @@ export function useComposerStash(input: {
     ) {
       toastManager.add({
         type: "error",
+        data: { copyThreadId: routeThreadRef?.threadId ?? null },
         title: m(msg("Stashed machines can't go in an answer")),
         description: m(msg("Restore this prompt after the agent's question is answered.")),
       });
@@ -188,6 +189,7 @@ export function useComposerStash(input: {
     if (filesToVerify.some((file) => file.environmentId !== environmentId)) {
       toastManager.add({
         type: "error",
+        data: { copyThreadId: routeThreadRef?.threadId ?? null },
         title: m(msg("Stashed files belong to another environment")),
         description: m(msg("Restore this prompt in the environment that received its files.")),
       });

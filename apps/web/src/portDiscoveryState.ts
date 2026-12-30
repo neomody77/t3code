@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 
+import { hostedBrowserEnabled } from "./lib/coreWorkbench";
 import { previewEnvironment } from "./state/preview";
 import { useEnvironmentQuery } from "./state/query";
 
@@ -53,7 +54,7 @@ export function useDiscoveredPortsState(
 ): DiscoveredPortsState {
   const boundedConfiguredUrls = boundConfiguredLocalServerUrls(configuredUrls);
   const query = useEnvironmentQuery(
-    environmentId === null
+    !hostedBrowserEnabled || environmentId === null
       ? null
       : previewEnvironment.discoveredServers({
           environmentId,

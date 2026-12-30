@@ -99,6 +99,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef?.threadId ?? null },
             title: gt("Unable to open file"),
             description: error instanceof Error ? error.message : gt("An error occurred."),
           }),
@@ -111,6 +112,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef?.threadId ?? null },
             title: gt("Unable to open file"),
             description: cause instanceof Error ? cause.message : gt("An error occurred."),
           }),
@@ -149,6 +151,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef?.threadId ?? null },
             title: gt("Unable to open file in browser"),
             description: error instanceof Error ? error.message : gt("An error occurred."),
           }),
@@ -161,6 +164,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef?.threadId ?? null },
             title: gt("Unable to open file in browser"),
             description: cause instanceof Error ? cause.message : gt("An error occurred."),
           }),
@@ -187,6 +191,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef?.threadId ?? null },
             title: gt("Unable to reveal file"),
             description: error instanceof Error ? error.message : gt("An error occurred."),
           }),
@@ -199,6 +204,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadRef?.threadId ?? null },
             title: gt("Unable to reveal file"),
             description: cause instanceof Error ? cause.message : gt("An error occurred."),
           }),
@@ -216,6 +222,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: threadRef?.threadId ?? null },
           title: failureTitle,
           description: gt("Clipboard API unavailable."),
         }),
@@ -241,6 +248,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: threadRef?.threadId ?? null },
           title: failureTitle,
           description: error instanceof Error ? error.message : gt("An error occurred."),
         }),

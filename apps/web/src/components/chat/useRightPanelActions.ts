@@ -1,3 +1,8 @@
+import {
+  builtinGitEnabled,
+  devicePanelEnabled,
+  hostedBrowserEnabled,
+} from "../../lib/coreWorkbench";
 import { msg } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -62,6 +67,7 @@ interface RightPanelActionsInput {
   readonly rightPanelMaximized: boolean;
   readonly supportsPullRequests: boolean;
   readonly pullRequestsSurfaceAvailable: boolean;
+  readonly subagentsSurfaceAvailable: boolean;
   readonly gitCwd: string | null;
   readonly activeProjectCwd: string | null;
   readonly onDiffPanelOpen: (() => void) | undefined;
@@ -95,6 +101,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     rightPanelMaximized,
     supportsPullRequests,
     pullRequestsSurfaceAvailable,
+    subagentsSurfaceAvailable,
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
@@ -102,7 +109,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const onToggleDiff = () => {
-    if (!isServerThread) {
+    if (!builtinGitEnabled || !isServerThread) {
       return;
     }
     if (!diffOpen) {
@@ -114,7 +121,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
-    if (!activeThreadRef || !canOperatePreview) return;
+    if (!hostedBrowserEnabled || !activeThreadRef || !canOperatePreview) return;
     void addBrowserSurface({
       threadRef: activeThreadRef,
       openPreview,
@@ -127,6 +134,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: activeThreadRef?.threadId ?? null },
             title: m(msg("Unable to open browser")),
             description: errorDisplayMessage(error, m) ?? error.message,
           }),
@@ -142,7 +150,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const createBrowserSurfaceStable = useStableCallback(createBrowserSurface);
   const addDiffSurface = () => {
-    if (!activeThreadRef || !isServerThread || !diffAvailable) return;
+    if (!builtinGitEnabled || !activeThreadRef || !isServerThread || !diffAvailable) return;
     useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
@@ -162,8 +170,22 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
   };
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
+  const addSubagentsSurface = () => {
+    if (!activeThreadRef || !subagentsSurfaceAvailable) return;
+    useRightPanelStore.getState().open(activeThreadRef, "subagents");
+  };
+  const addSubagentsSurfaceStable = useStableCallback(addSubagentsSurface);
+  const toggleSubagentsSurface = () => {
+    if (!activeThreadRef || !subagentsSurfaceAvailable) return;
+    if (rightPanelOpen && activeRightPanelSurface?.kind === "subagents") {
+      closePreviewPanel();
+      return;
+    }
+    useRightPanelStore.getState().open(activeThreadRef, "subagents");
+  };
+  const toggleSubagentsSurfaceStable = useStableCallback(toggleSubagentsSurface);
   const addDeviceSurface = () => {
-    if (!activeThreadRef) return;
+    if (!devicePanelEnabled || !activeThreadRef) return;
     if (!deviceState.onboardingCompleted || deviceState.hostStatus === "disabled") {
       openDeviceSetupDialog(scopedThreadKey(activeThreadRef));
       return;
@@ -195,7 +217,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const togglePreviewPanel = () => {
-    if (!activeThreadRef || !browserAvailable) return;
+    if (!hostedBrowserEnabled || !activeThreadRef || !browserAvailable) return;
     if (previewPanelOpen) {
       closePreviewPanel();
       return;
@@ -279,6 +301,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: activeThreadRef?.threadId ?? null },
           title: m(msg("Failed to copy path")),
           description: m(msg("Clipboard API unavailable.")),
         }),
@@ -294,6 +317,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
+          data: { copyThreadId: activeThreadRef?.threadId ?? null },
           title: m(msg("Failed to copy path")),
           description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
         }),
@@ -345,6 +369,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
+    addSubagentsSurfaceStable,
+    toggleSubagentsSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,

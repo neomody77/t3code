@@ -35,7 +35,8 @@ function recordEffect(action: string) {
 }
 
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
-vi.mock("react", () => ({
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
 }));
@@ -58,14 +59,30 @@ vi.mock("../state/entities", () => ({
     worktreePath: null,
     runtime: null,
     latestRun: null,
+    source: { tags: ["Later"] },
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
+  useThreadShells: () => [{ environmentId: "secondary", source: { tags: ["Later", "Review"] } }],
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
-vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+vi.mock("../state/server", () => ({
+  serverEnvironment: { settingsValueAtom: () => "settings" },
+}));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: { get: () => ({ folderThreadTags: ["Later"] }) },
+}));
+vi.mock("../state/threads", () => ({
+  threadEnvironment: { updateMetadata: "metadata", regenerateTitle: "regen", setTag: "set-tag" },
+}));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");
+    return AsyncResult.success(undefined);
+  },
+}));
+vi.mock("../state/use-orchestration-command", () => ({
+  useOrchestrationCommand: (command: unknown) => async () => {
+    recordEffect(command === "set-tag" ? "set-tag" : "metadata");
     return AsyncResult.success(undefined);
   },
 }));
@@ -103,6 +120,9 @@ vi.mock("../components/Sidebar.snooze", () => ({
     { id: "hour", label: "In 1 hour", whenLabel: "3 PM", snoozedUntil: "2099-01-01T00:00:00Z" },
   ],
   snoozeWakeDescription: () => "later",
+}));
+vi.mock("../lib/exportThread", () => ({
+  exportThreadArchive: async () => recordEffect("export"),
 }));
 vi.mock("./useCopyToClipboard", () => ({
   useCopyToClipboard: () => ({ copyToClipboard: () => recordEffect("copy") }),
@@ -166,7 +186,7 @@ beforeEach(() => {
 });
 
 describe("thread menu permissions", () => {
-  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive"] as const)(
+  it.each(["rename", "regenerate-title", "delete", "pin", "settle", "archive", "label-toggle:Later"] as const)(
     "%s rechecks after the native menu closes",
     async (action) => {
       state.granted.add("secondary");
@@ -192,5 +212,28 @@ describe("thread menu permissions", () => {
     expect(items[0]?.disabled).not.toBe(true);
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
+  });
+
+  it("toggles a label directly from the Labels submenu when permitted", async () => {
+    state.granted.add("secondary");
+    state.show.mockResolvedValue("label-toggle:Review");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    const labels = state.show.mock.calls[0]![0].find((item) => item.id === "labels");
+    expect(labels?.children?.map((child) => child.id)).toEqual([
+      "label-toggle:Later",
+      "label-toggle:Review",
+      "labels:custom",
+    ]);
+    expect(state.effects).toEqual(["set-tag"]);
+  });
+
+  it("exports a thread without operate permission", async () => {
+    state.show.mockResolvedValue("export");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    const exportItem = state.show.mock.calls[0]![0].find((item) => item.id === "export");
+    expect(exportItem?.disabled).not.toBe(true);
+    expect(state.effects).toEqual(["export"]);
   });
 });

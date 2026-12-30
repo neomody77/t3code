@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -47,7 +48,7 @@ import { usePullRequestHandoffs } from "../pullRequest/usePullRequestActions";
 import { sortScopedProjectsForSidebar } from "../Sidebar.logic";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
-import { SidebarInset } from "../ui/sidebar";
+import { SidebarInset, WorkspaceSurfaceCard } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { suggestAppAccessForRemote } from "../sourceControlAppAccessToast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -210,6 +211,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   };
 
   const cloneRepository = async (repository: PromptLinkRepository) => {
+    if (!builtinGitEnabled) return;
     const environmentId = lastActiveEnvironmentId();
     const environment = environments.find((entry) => entry.environmentId === environmentId);
     const serverConfig = environment?.serverConfig ?? null;
@@ -297,7 +299,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       ? findPromptLinkProjects(recentProjects(), link.pullRequest)
       : [];
   const serverPullRequestThread = useAtomValue(
-    link.kind === "pull-request" && lookupProjects.length > 0
+    builtinGitEnabled && link.kind === "pull-request" && lookupProjects.length > 0
       ? pullRequestThreadLookupAtom(
           JSON.stringify({
             targets: lookupProjects.map((project) => [project.environmentId, project.id]),
@@ -322,7 +324,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     } else if (project === undefined) {
       setState({ status: "missing-repository", repository });
       setLaunch({ kind: "settled" });
-    } else if (link.kind === "pull-request") {
+    } else if (builtinGitEnabled && link.kind === "pull-request") {
       setState({ status: "pull-request-checkout", project });
       setLaunch({ kind: "settled" });
     } else {
@@ -391,11 +393,15 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       return (
         <LinkPage
           title={gt("You don't have {repository}", { repository: name })}
-          description={gt("Clone it to work on it here, or start without a project.")}
+          {...(builtinGitEnabled
+            ? { description: gt("Clone it to work on it here, or start without a project.") }
+            : {})}
         >
-          <Button size="sm" onClick={() => void cloneRepository(state.repository)}>
-            {gt("Clone {repository}", { repository: name })}
-          </Button>
+          {builtinGitEnabled ? (
+            <Button size="sm" onClick={() => void cloneRepository(state.repository)}>
+              {gt("Clone {repository}", { repository: name })}
+            </Button>
+          ) : null}
           <Button size="sm" variant="outline" onClick={openWithoutProject}>
             <T>Use without project</T>
           </Button>
@@ -468,14 +474,20 @@ function LinkPage({
 }) {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
-      {isElectron ? <WorkspacePageHeader electron /> : null}
-      <Empty className="flex-1">
-        <EmptyHeader className="max-w-md">
-          <EmptyTitle>{title}</EmptyTitle>
-          {description ? <EmptyDescription>{description}</EmptyDescription> : null}
-          {children ? <div className="mt-5 flex justify-center gap-2">{children}</div> : null}
-        </EmptyHeader>
-      </Empty>
+      {isElectron ? (
+        <WorkspacePageHeader electron />
+      ) : (
+        <WorkspacePageHeader className="hidden md:flex" />
+      )}
+      <WorkspaceSurfaceCard>
+        <Empty className="flex-1">
+          <EmptyHeader className="max-w-md">
+            <EmptyTitle>{title}</EmptyTitle>
+            {description ? <EmptyDescription>{description}</EmptyDescription> : null}
+            {children ? <div className="mt-5 flex justify-center gap-2">{children}</div> : null}
+          </EmptyHeader>
+        </Empty>
+      </WorkspaceSurfaceCard>
     </SidebarInset>
   );
 }

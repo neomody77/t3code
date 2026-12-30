@@ -1,9 +1,12 @@
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   IssueTrackerKind,
-  ORCHESTRATION_V2_WS_METHODS,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   WS_METHODS,
@@ -11,13 +14,9 @@ import {
   type IssueRef,
   type ThreadIssueLink,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import {
-  compileResolvedKeybindingsConfig,
-  mergeWithDefaultKeybindings,
-} from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
-import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -88,22 +87,6 @@ function acceptAttachmentUploads(): Disposable {
 
 // One input event, where typing a key at a time takes seconds on a loaded CI runner.
 const insertText = (text: string) => cdp().send("Input.insertText", { text });
-
-/** Holds every call to `method` until `release`, then ends it with `end`, until disposed. */
-class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
-
-function holdRpc<Input>(method: string, end: Effect.Effect<never, Error>) {
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const calls: Input[] = [];
-  const answer = answerRpc(method, (input: Input) => {
-    calls.push(input);
-    return Effect.promise(() => held).pipe(Effect.andThen(end));
-  });
-  return { calls, release, [Symbol.dispose]: () => answer[Symbol.dispose]() };
-}
 
 // The socket is the only fake layer; see test/appScenarios.renders.tsx.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -257,14 +240,10 @@ it("opens a linked Linear issue from an inactive thread's sidebar badge", async 
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
   await expect.element(page.getByRole("heading", { name: liveTitle })).toBeVisible();
   await act(() => useRightPanelStore.getState().close(scopeThreadRef(ENVIRONMENT_ID, linked.id)));
-  await expect
-    .element(
-      page.getByRole("region", { name: "Thread details" }).getByRole("link", {
-        name: issueName,
-        exact: true,
-      }),
-    )
-    .toBeVisible();
+  await expect.element(page.getByRole("heading", { name: liveTitle })).not.toBeInTheDocument();
+  // Linked items remain accessible from the now-active thread even without Git controls.
+  await userEvent.click(badge);
+  await expect.element(issueRow).toBeVisible();
 });
 
 it("a machine chip stashed in one thread restores with its machine in another", async () => {
@@ -410,7 +389,10 @@ it("a new draft does not load its reserved thread before the server lists it", a
 });
 
 it("a failed image-only first send of a new thread keeps the new draft", async () => {
-  using _environment = installFakeEnvironment([]);
+  using _environment = installFakeEnvironment([], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "message.dispatch",
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -421,11 +403,6 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
     .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
       threadId: ThreadId.make("thread-image-only-interrupted"),
     });
-  // A refusal fails at once; an interrupted launch would wait for a reconnect and be resent.
-  using launch = holdRpc(
-    ORCHESTRATION_V2_WS_METHODS.launchThread,
-    Effect.fail(new LaunchRefused()),
-  );
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
   await using _app = await render(<AppRoot router={router} />, {
@@ -446,10 +423,19 @@ it("a failed image-only first send of a new thread keeps the new draft", async (
     .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "message.dispatch",
+        threadId: "thread-image-only-interrupted",
+        text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
+      }),
+    ),
+  );
   await userEvent.keyboard("next draft");
   await expect.element(editor).toHaveTextContent("next draft");
-  launch.release();
+  await rejectPendingCommand("Attachment rejected");
 
   await expect.element(page.getByText("Message not sent")).toBeVisible();
   await expect.element(editor).toHaveTextContent("next draft");
@@ -477,7 +463,6 @@ it.each(["new", "existing"] as const)(
           threadId: thread.id,
         });
     }
-    using launch = holdRpc(ORCHESTRATION_V2_WS_METHODS.launchThread, Effect.interrupt);
     const router = getRouter(
       createMemoryHistory({
         initialEntries: [kind === "new" ? `/draft/${draftId}` : `/${ENVIRONMENT_ID}/${thread.id}`],
@@ -531,19 +516,17 @@ it.each(["new", "existing"] as const)(
 
     compressed.resolve();
     await vi.waitFor(() => {
-      if (kind === "new") {
-        expect(launch.calls).toHaveLength(1);
-      } else {
-        expect(dispatchedCommands()).toContainEqual(
+      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
+        [
           expect.objectContaining({
             type: "message.dispatch",
             threadId: thread.id,
+            text: "check image now",
             attachments: [expect.objectContaining({ type: "image", id: "upload-1" })],
           }),
-        );
-      }
+        ],
+      );
     });
-    launch.release();
   },
 );
 
@@ -872,14 +855,7 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
 it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel", async () => {
   await page.viewport(1280, 800);
   const thread = threadWithHistory("thread-panel-shortcut", 1);
-  using _environment = installFakeEnvironment([thread], {
-    keybindings: mergeWithDefaultKeybindings(
-      compileResolvedKeybindingsConfig([
-        { key: "ctrl+t", command: "rightPanel.new", when: "rightPanelOpen && !terminalFocus" },
-        { key: "ctrl+t", command: "rightPanel.toggle", when: "!rightPanelOpen" },
-      ]),
-    ),
-  });
+  using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -898,7 +874,9 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   await toggle.click();
   await page.getByRole("button", { name: /^Files/ }).click();
   await composer.click();
-  await userEvent.keyboard("{Control>}t{/Control}");
+  // Use the default rightPanelOpen && !terminalFocus binding. The config subscription
+  // outlives individual renders, so a per-test override would only work in isolation.
+  await userEvent.keyboard("{ControlOrMeta>}t{/ControlOrMeta}");
   await expect.element(page.getByRole("menuitem", { name: /Files/ })).toBeVisible();
   await expect.element(toggle).toHaveAttribute("aria-pressed", "true");
 });
@@ -975,8 +953,8 @@ it("a subagent tab shows its read-only bar under no header of its own", async ()
     router: false,
   });
   const pane = screen.getByTestId("side-thread-pane");
-  // No header of its own: the tab names it, and only a side chat has actions to put in one.
-  await expect.element(pane.getByRole("heading", { name: subagent.title })).not.toBeInTheDocument();
+  await expect.element(pane.getByRole("heading", { name: subagent.title })).toBeVisible();
+  await expect.element(pane.getByRole("button", { name: "Open in main view" })).toBeVisible();
   await expect.element(pane.getByText("Runs on its own")).toBeVisible();
   await expect.element(pane.getByRole("button", { name: "Add to chat" })).not.toBeInTheDocument();
   await expect
@@ -985,6 +963,103 @@ it("a subagent tab shows its read-only bar under no header of its own", async ()
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${parent.title}`, exact: true }))
     .toBeVisible();
+});
+
+it("opens subagents from the top-bar toggle and keeps native details open from the details popover", async () => {
+  const style = document.createElement("style");
+  style.textContent = stylesheet;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  const base = threadWithHistory("native-subagents-parent", 1);
+  const now = DateTime.makeUnsafe("2026-03-17T19:12:28.000Z");
+  const nativeSubagent = {
+    id: NodeId.make("subagent:native-audit"),
+    threadId: base.id,
+    runId: base.runs[0]!.id,
+    parentNodeId: NodeId.make("parent-node"),
+    origin: "provider_native" as const,
+    createdBy: "agent" as const,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+    providerThreadId: null,
+    childThreadId: null,
+    nativeTaskRef: null,
+    prompt: "Audit every route handler",
+    title: "Native audit",
+    model: null,
+    status: "completed" as const,
+    progress: "Checked handlers",
+    result: "All routes passed",
+    activitySteps: [
+      {
+        seq: 2,
+        at: "2026-03-17T19:12:28.000Z",
+        kind: "tool" as const,
+        label: "Read routes.ts",
+        status: "completed" as const,
+      },
+    ],
+    startedAt: now,
+    completedAt: now,
+    updatedAt: now,
+  };
+  const parent = {
+    ...base,
+    execution: {
+      messages: [],
+      attempts: [],
+      providerTurns: [],
+      nodes: [],
+      subagents: [nativeSubagent],
+    } as never,
+  };
+  await page.viewport(900, 700);
+  using _environment = installFakeEnvironment([parent]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+
+  const toggle = screen.getByRole("button", { name: "Toggle subagents panel" });
+  await expect.element(toggle).toBeVisible();
+  await toggle.click();
+
+  const sheet = page.getByRole("dialog", { name: "Workspace panel" });
+  const panel = sheet.getByTestId("thread-subagents-panel");
+  await expect.element(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Inspect Native audit" }).click();
+  const dialog = page.getByRole("dialog", { name: "Native audit" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText("Audit every route handler")).toBeVisible();
+  await expect.element(dialog.getByText("Read routes.ts")).toBeVisible();
+  await expect.element(dialog.getByText("All routes passed")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  // Clicking the top-bar toggle again closes the right panel when Subagents is active.
+  await sheet.getByRole("button", { name: "Toggle subagents panel" }).click();
+  await expect.element(panel).not.toBeInTheDocument();
+
+  // Open Thread details in popover mode and confirm opening NativeSubagentDetails keeps it open.
+  await screen.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const popover = page.getByRole("dialog", { name: "Thread details" });
+  await expect.element(popover).toBeVisible();
+  expect(popover.element().querySelector('[data-thread-details-panel="popover"]')).not.toBeNull();
+  await popover.getByRole("button", { name: /Previous agents/ }).click();
+  await popover.getByRole("button", { name: /Native audit/ }).click();
+  const nativeDialog = page.getByRole("dialog", { name: "Native audit" });
+  await expect.element(nativeDialog).toBeVisible();
+  await expect.element(nativeDialog.getByText("All routes passed")).toBeVisible();
+  await nativeDialog.getByRole("button", { name: "Close" }).click();
+  await expect.element(nativeDialog).not.toBeInTheDocument();
+  await expect.element(popover).toBeVisible();
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {

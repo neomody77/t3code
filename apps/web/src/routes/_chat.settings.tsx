@@ -1,3 +1,4 @@
+import { useDiagnosticsScopeChange } from "../components/settings/ClientDiagnosticsSettings";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, redirect, useLocation } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -51,6 +52,8 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   const gt = useGT();
   const m = useMessages();
   const hash = useLocation({ select: (location) => location.hash });
+  // Local send diagnostics remain available even when the selected environment is offline.
+  if (pathname === "/settings/diagnostics") return children;
   const searchTarget = getSettingsSearchTargetScope(hash);
   const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
     ? {
@@ -141,6 +144,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 }
 
 function SettingsContentLayout() {
+  useDiagnosticsScopeChange();
   const gt = useGT();
   const contentArea = workspaceAreaProps("settings", 1, gt("Settings content"));
   const location = useLocation();

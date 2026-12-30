@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SearchIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -12,9 +18,10 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../../navigationHistory";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../../state/server";
+import { resolvePluginIcon } from "../plugins/pluginIcons";
 import { cn } from "../../lib/utils";
-import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
+import { T3AppIcon } from "../T3AppIcon";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -33,20 +40,20 @@ import {
   useSidebar,
 } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
-import { readIssueListPreferences } from "../issue/issueListPreferences";
-import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
-import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
+  searchOpen = false,
+  onToggleSearch,
 }: {
   isElectron: boolean;
+  searchOpen?: boolean;
+  onToggleSearch?: () => void;
 }) {
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -63,7 +70,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   return (
     <div
       className={cn(
-        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
+        "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-2",
         isElectron && "drag-region",
       )}
     >
@@ -75,15 +82,41 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           aria-label={gt("Toggle main sidebar")}
         />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
-          <SidebarBrand onBackdrop={backdropVariant !== null} />
-          {isElectron ? (
-            <div className="hidden items-center md:flex">
-              <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
-              <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
-            </div>
-          ) : null}
+      <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center gap-1 overflow-hidden">
+        <div className="flex shrink-0 items-center md:ml-[var(--workspace-titlebar-content-left)]">
+          <div className="flex items-center md:hidden">
+            <SidebarBrand onBackdrop={backdropVariant !== null} />
+          </div>
+          <div className="hidden items-center gap-0.5 md:flex">
+            <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
+            <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
+            {onToggleSearch ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      aria-label={gt("Search threads")}
+                      aria-pressed={searchOpen}
+                      className={cn(
+                        "[-webkit-app-region:no-drag]",
+                        searchOpen &&
+                          (backdropVariant
+                            ? "bg-white/20 text-white"
+                            : "bg-sidebar-row-active text-sidebar-foreground"),
+                        backdropVariant && "relative top-auto translate-y-0",
+                      )}
+                      onClick={onToggleSearch}
+                      size="icon-sm"
+                      variant={backdropVariant ? "media-navigation" : "ghost"}
+                    />
+                  }
+                >
+                  <SearchIcon className="size-3.5" />
+                </TooltipTrigger>
+                <TooltipPopup side="bottom">{gt("Search threads")}</TooltipPopup>
+              </Tooltip>
+            ) : null}
+          </div>
         </div>
         {pillLabel ? (
           <div className="ml-1 flex h-7 items-center">
@@ -98,7 +131,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 });
 
 export function SidebarBrandWidthProbe({
-  isElectron,
+  isElectron: _isElectron,
   onWidthChange,
 }: {
   isElectron: boolean;
@@ -116,9 +149,8 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-0.5">
+        <div className="w-[calc(3*var(--workspace-titlebar-control-size))]" />
       </div>
     </div>
   );
@@ -171,7 +203,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("T3 Code home")}
+      aria-label={gt("t3lite home")}
       className={cn(
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
@@ -183,18 +215,21 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+export function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+    <span className="inline-flex min-w-0 items-center gap-1 text-sm font-medium tracking-tight">
+      {onBackdrop ? (
+        <T3Wordmark className="size-4 shrink-0 text-white" />
+      ) : (
+        <T3AppIcon className="size-4 shrink-0 rounded-sm" />
+      )}
       <span
         className={cn(
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
+          onBackdrop ? "text-white" : "text-foreground",
         )}
       >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
+        {"t3lite"}
       </span>
     </span>
   );
@@ -233,23 +268,27 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const pullRequestsSupported = usePullRequestsSupported();
-  const issuesSupported = useIssuesSupported();
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const pluginPages = [...serverConfigs.entries()]
+    .flatMap(([environmentId, config]) =>
+      (config.plugins ?? [])
+        .filter((plugin) => plugin.enabled)
+        .flatMap((plugin) =>
+          plugin.sidebarPages.map((page) => ({
+            environmentId,
+            pluginId: plugin.id,
+            pageId: page.id,
+            title: page.title,
+            icon: page.icon,
+            order: page.order ?? 100,
+          })),
+        ),
+    )
+    .toSorted((a, b) => a.order - b.order || a.title.localeCompare(b.title));
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
     }
-  };
-  const handlePullRequestsClick = () => {
-    closeMobileSidebar();
-    void navigate({
-      to: "/pull-requests",
-      search: readPullRequestListPreferences(),
-    });
-  };
-  const handleIssuesClick = () => {
-    closeMobileSidebar();
-    void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -286,25 +325,35 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt("Settings")}
             onClick={handleSettingsClick}
           />
-          {pullRequestsSupported ? (
-            <SidebarUtilityItem
-              icon={<PullRequestGlyph.pullRequest />}
-              label={gt("Pull requests")}
-              onClick={handlePullRequestsClick}
-            />
-          ) : null}
-          {issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-              onClick={handleIssuesClick}
-            />
-          ) : null}
           <SidebarUtilityItem
             icon={<ChartNoAxesColumnIcon />}
             label={gt("Usage")}
             onClick={handleUsageClick}
           />
+          {pluginPages.map((item) => {
+            const Icon = resolvePluginIcon(item.icon);
+            const multipleEnvs =
+              pluginPages.filter((candidate) => candidate.pluginId === item.pluginId).length > 1;
+            const search: Record<string, string> = {
+              ...(multipleEnvs ? { env: item.environmentId } : {}),
+              ...(item.pageId === item.pluginId ? {} : { page: item.pageId }),
+            };
+            return (
+              <SidebarUtilityItem
+                key={`${item.environmentId}:${item.pluginId}:${item.pageId}`}
+                icon={<Icon />}
+                label={item.title}
+                onClick={() => {
+                  closeMobileSidebar();
+                  void navigate({
+                    to: "/plugins/$pluginId",
+                    params: { pluginId: item.pluginId },
+                    search,
+                  });
+                }}
+              />
+            );
+          })}
         </>
       )}
       <SidebarThreadUndoNotice />

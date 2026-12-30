@@ -41,6 +41,34 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it.each(["device", "diff", "preview"])(
+    "restores removed %s tabs to Files without losing ordinary file tabs",
+    (kind) => {
+      const key = "env-1:thread-A";
+      for (const keepFile of [false, true]) {
+        const restored = migratePersistedRightPanelState({
+          byThreadKey: {
+            [key]: {
+              isOpen: true,
+              activeSurfaceId: "removed",
+              surfaces: [
+                { id: "removed", kind },
+                ...(keepFile
+                  ? [{ id: "file:notes.md", kind: "file", relativePath: "notes.md" }]
+                  : []),
+              ],
+            },
+          },
+        });
+        const state = restored.byThreadKey[key]!;
+        expect(state.isOpen).toBe(true);
+        expect(state.surfaces.map((surface) => surface.kind)).toEqual([
+          keepFile ? "file" : "files",
+        ]);
+        expect(state.activeSurfaceId).toBe(state.surfaces[0]!.id);
+      }
+    },
+  );
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);
@@ -571,7 +599,7 @@ describe("rightPanelStore", () => {
             { ...linked, id: "linked-thread:no-thread", threadId: undefined },
             { id: "hologram:1", kind: "hologram" },
             null,
-            { id: "diff", kind: "diff" },
+            { id: "files", kind: "files" },
           ],
         },
       },
@@ -590,7 +618,7 @@ describe("rightPanelStore", () => {
           label: "fs-17",
           title: null,
         },
-        { id: "diff", kind: "diff" },
+        { id: "files", kind: "files" },
       ],
     });
   });
@@ -614,7 +642,7 @@ describe("rightPanelStore", () => {
           isOpen: true,
           activeSurfaceId: "side-chat:side",
           surfaces: [
-            { id: "diff", kind: "diff" },
+            { id: "files", kind: "files" },
             { id: "side-chat:side", kind: "side-chat", threadId: "side" },
             { id: "side-chat:gone", kind: "side-chat" },
             { id: "thread:stale", kind: "thread", threadId: "sub" },
@@ -626,7 +654,7 @@ describe("rightPanelStore", () => {
       isOpen: true,
       activeSurfaceId: "thread:side",
       surfaces: [
-        { id: "diff", kind: "diff" },
+        { id: "files", kind: "files" },
         { id: "thread:side", kind: "thread", threadId: "side" },
         { id: "thread:sub", kind: "thread", threadId: "sub" },
       ],
@@ -640,7 +668,7 @@ describe("rightPanelStore", () => {
           "env-1:thread-A": {
             activeSurfaceId: "terminal",
             surfaces: [
-              { id: "browser:tab-a", kind: "preview", resourceId: "tab-a" },
+              { id: "files", kind: "files" },
               { id: "terminal", kind: "terminal" },
             ],
           },
@@ -651,7 +679,7 @@ describe("rightPanelStore", () => {
         "env-1:thread-A": {
           isOpen: false,
           activeSurfaceId: null,
-          surfaces: [{ id: "browser:tab-a", kind: "preview", resourceId: "tab-a" }],
+          surfaces: [{ id: "files", kind: "files" }],
         },
       },
       threadPanelVisibilityByThreadKey: {},
@@ -783,7 +811,7 @@ describe("rightPanelStore", () => {
             activeSurfaceId: kind,
             surfaces: [
               { id: kind, kind },
-              { id: "diff", kind: "diff" },
+              { id: "files", kind: "files" },
             ],
           },
         },
@@ -797,8 +825,8 @@ describe("rightPanelStore", () => {
         },
         "env-1:thread-B": {
           isOpen,
-          activeSurfaceId: "diff",
-          surfaces: [{ id: "diff", kind: "diff" }],
+          activeSurfaceId: "files",
+          surfaces: [{ id: "files", kind: "files" }],
         },
       },
       threadPanelVisibilityByThreadKey: {},

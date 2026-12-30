@@ -230,6 +230,12 @@ function run(
 }
 
 export interface FakeThread {
+  readonly execution?: Pick<
+    OrchestrationV2ThreadProjection,
+    "messages" | "attempts" | "providerTurns" | "nodes"
+  >;
+  readonly hasMoreHistory?: boolean;
+  readonly syncing?: boolean;
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
@@ -413,6 +419,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     contextHandoffs: [],
     contextTransfers: [],
     visibleTurnItems,
+    ...thread.execution,
     updatedAt: AT,
   };
 }
@@ -520,8 +527,13 @@ const handlers: Record<string, (input: never) => unknown> = {
     if (!thread) return Stream.never;
     return subscribe<OrchestrationV2ThreadStreamItem>(
       [
-        { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
-        { kind: "synchronized" },
+        {
+          kind: "snapshot",
+          snapshotSequence: sequence,
+          projection: projectionOf(thread),
+          ...(thread.hasMoreHistory ? { hasMoreHistory: true, historyCursor: "older" } : {}),
+        },
+        ...(thread.syncing ? [] : [{ kind: "synchronized" } as const]),
       ],
       (queue) => {
         threadSubscribers.set(thread.id, queue);

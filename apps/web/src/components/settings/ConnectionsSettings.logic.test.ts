@@ -4,6 +4,8 @@ import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
   parseManualDesktopSshTarget,
+  parsePairingUrlFields,
+  parseRemotePairingFields,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
@@ -235,5 +237,33 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: null, directEndpoints: served, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("Tailcat pairing URL parsing", () => {
+  const validTailcatUrl = `t3lite://tailcat?${new URLSearchParams({
+    v: "1",
+    address: "tcCaseSensitiveAbC+/=_-",
+    port: "3773",
+    environmentId: "env-123",
+    pairingCode: "once-code",
+  })}`;
+
+  it("extracts pairingCode while preserving the raw Tailcat URL in host", () => {
+    expect(parsePairingUrlFields(validTailcatUrl)).toEqual({
+      host: validTailcatUrl,
+      pairingCode: "once-code",
+    });
+    expect(parseRemotePairingFields({ host: validTailcatUrl, pairingCode: "" })).toEqual({
+      pairingUrl: validTailcatUrl,
+    });
+  });
+
+  it("rejects invalid Tailcat links without falling through to HTTP", () => {
+    const invalid = "t3lite://tailcat?v=2&address=https://wrong.test";
+    expect(parsePairingUrlFields(invalid)).toBeNull();
+    expect(() => parseRemotePairingFields({ host: invalid, pairingCode: "abc" })).toThrow(
+      "The Tailcat pairing link is invalid or incomplete.",
+    );
   });
 });

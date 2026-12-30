@@ -99,7 +99,7 @@ describe("TelemetryExportSettings", () => {
     expect(container.textContent).toContain("Saved. Restart the server to apply.");
   });
 
-  it("reports and tests the endpoint the environment set over an empty setting", async () => {
+  it("tests a configured endpoint only after the user presses Test", async () => {
     setup();
     state.observability = { ...DEFAULT_SERVER_SETTINGS.observability, otlpTracesUrl: "" };
     state.serverConfig = {
@@ -117,23 +117,18 @@ describe("TelemetryExportSettings", () => {
     };
     await using screen = await render(<TelemetryExportSettings />);
 
-    await expect
-      .element(screen.getByText("Set by environment · Connected · 12 ms"))
-      .toBeInTheDocument();
+    await expect.element(screen.getByText("Set by environment · Not checked")).toBeInTheDocument();
     await expect
       .element(
         screen.getByText("Running: http://collector/v1/traces from OTEL_EXPORTER_OTLP_ENDPOINT"),
       )
       .toBeInTheDocument();
-    expect(checkOtlpEndpoint).toHaveBeenCalledExactlyOnceWith({
-      environmentId: "env",
-      input: { signal: "traces", url: "http://collector/v1/traces" },
-    });
+    expect(checkOtlpEndpoint).not.toHaveBeenCalled();
     expect(screen.container.querySelector<HTMLInputElement>("#otlpTracesUrl")!.value).toBe("");
 
     await userEvent.click(screen.getByRole("button", { name: "Test" }).first());
 
-    expect(checkOtlpEndpoint).toHaveBeenCalledTimes(2);
+    expect(checkOtlpEndpoint).toHaveBeenCalledOnce();
     expect(checkOtlpEndpoint).toHaveBeenLastCalledWith({
       environmentId: "env",
       input: { signal: "traces", url: "http://collector/v1/traces" },

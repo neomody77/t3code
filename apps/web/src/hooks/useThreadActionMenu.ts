@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
+import { openThreadLabelsDialog } from "../components/ThreadLabelsDialog";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
   type AtomCommandResult,
@@ -27,8 +28,17 @@ import {
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { exportThreadArchive } from "../lib/exportThread";
 import { m } from "../i18n/messages";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import {
+  buildEnvironmentLabelCatalog,
+  buildThreadLabelMenuChoices,
+  knownThreadTags,
+  normalizeFolderTags,
+} from "@t3tools/client-runtime/thread-tags";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
@@ -37,6 +47,7 @@ import {
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
   useProjects,
+  useThreadShells,
 } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
@@ -53,16 +64,6 @@ import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
-function failureToast(title: string, error: unknown) {
-  toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title,
-      description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-    }),
-  );
-}
-
 export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
@@ -71,8 +72,19 @@ export function useThreadActionMenu(input: {
   readonly canShareWithGuest: boolean;
 }) {
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
+  function failureToast(title: string, error: unknown, copyThreadId = threadRef?.threadId ?? null) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        data: { copyThreadId },
+        title,
+        description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
+      }),
+    );
+  }
   const router = useRouter();
   const projects = useProjects();
+  const threads = useThreadShells();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const logicalProjectKeyByPhysicalKey = buildPhysicalToLogicalProjectKeyMap({
@@ -96,23 +108,28 @@ export function useThreadActionMenu(input: {
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
+  const setThreadTag = useOrchestrationCommand(threadEnvironment.setTag, {
+    reportFailure: false,
+  });
   const handleNewThread = useNewThreadHandler();
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
-  const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
-    onError: (error) => failureToast(m(msg("Failed to copy path")), error),
+  const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ threadId: ThreadId }>({
+    onError: (error, { threadId }) => failureToast(m(msg("Failed to copy path")), error, threadId),
   });
-  const { copyToClipboard: copyBranchToClipboard } = useCopyToClipboard<{ branch: string }>({
+  const { copyToClipboard: copyBranchToClipboard } = useCopyToClipboard<{ threadId: ThreadId }>({
     target: {
       target: "branch name",
       unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
       failureMessage: msg("Failed to copy branch name to the clipboard."),
     },
-    onError: (error) => failureToast(m(msg("Failed to copy branch")), error),
+    onError: (error, { threadId }) =>
+      failureToast(m(msg("Failed to copy branch")), error, threadId),
   });
   const { copyToClipboard: copyThreadIdToClipboard } = useCopyToClipboard<{ threadId: ThreadId }>({
-    onError: (error) => failureToast(m(msg("Failed to copy thread ID")), error),
+    onError: (error, { threadId }) =>
+      failureToast(m(msg("Failed to copy thread ID")), error, threadId),
   });
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {
@@ -139,6 +156,24 @@ export function useThreadActionMenu(input: {
       };
       const isRegeneratingTitle = thread.titleRegeneration != null;
       const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+      const folderTags = normalizeFolderTags(
+        appAtomRegistry.get(serverEnvironment.settingsValueAtom(threadRef.environmentId))
+          ?.folderThreadTags,
+      );
+      const labelChoices = buildThreadLabelMenuChoices({
+        threadTags: thread.source.tags ?? [],
+        catalog: buildEnvironmentLabelCatalog({
+          knownTags: knownThreadTags(
+            threads.map((candidate) => ({
+              environmentId: candidate.environmentId,
+              tags: candidate.source.tags ?? [],
+            })),
+            threadRef.environmentId,
+          ),
+          folderTags,
+        }),
+        folderTags,
+      });
       const items = buildThreadActionMenuItems({
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canFind: onFind !== undefined,
@@ -154,6 +189,7 @@ export function useThreadActionMenu(input: {
         hasCompletedRun: thread.latestRun?.completedAt != null,
         supports,
         snoozePresets,
+        labelChoices,
         canShareWithGuest,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
       });
@@ -168,6 +204,35 @@ export function useThreadActionMenu(input: {
           m(msg("Thread action unavailable")),
           new Error(m(msg("This connection cannot change threads."))),
         );
+        return;
+      }
+      if (action.startsWith("label-toggle:")) {
+        const tag = action.slice("label-toggle:".length);
+        const assigned = (thread.source.tags ?? []).includes(tag);
+        const nextTagged = !assigned;
+        const result = await setThreadTag({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, tag, tagged: nextTagged },
+        });
+        if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+          failureToast(m(msg("Failed to update label")), squashAtomCommandFailure(result));
+        } else if (result._tag === "Success" && folderTags.has(tag)) {
+          toastManager.add({
+            type: "info",
+            title: nextTagged
+              ? m(msg('Moved to "{folder}"', { folder: tag }))
+              : m(msg('Removed from "{folder}"', { folder: tag })),
+            actionProps: {
+              children: m(msg("Undo", { $context: "verb, undo folder label change" })),
+              onClick: () => {
+                void setThreadTag({
+                  environmentId: threadRef.environmentId,
+                  input: { threadId: threadRef.threadId, tag, tagged: assigned },
+                });
+              },
+            },
+          });
+        }
         return;
       }
       if (action.startsWith("snooze:")) {
@@ -255,16 +320,23 @@ export function useThreadActionMenu(input: {
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
           );
           return;
+        case "labels":
+        case "labels:custom":
+          openThreadLabelsDialog(threadRef);
+          return;
         case "rename":
           onStartRename();
           return;
         case "regenerate-title": {
           if (isRegeneratingTitle) return;
           const toast = titleRegenerationToast([
-            await regenerateThreadTitle({
-              environmentId: threadRef.environmentId,
-              input: { threadId: threadRef.threadId },
-            }),
+            {
+              threadId: threadRef.threadId,
+              result: await regenerateThreadTitle({
+                environmentId: threadRef.environmentId,
+                input: { threadId: threadRef.threadId },
+              }),
+            },
           ]);
           if (toast) toastManager.add(toast);
           return;
@@ -297,18 +369,19 @@ export function useThreadActionMenu(input: {
             toastManager.add(
               stackedThreadToast({
                 type: "error",
+                data: { copyThreadId: threadRef.threadId },
                 title: m(msg("Path unavailable")),
                 description: m(msg("This thread does not have a workspace path to copy.")),
               }),
             );
             return;
           }
-          copyPathToClipboard(workspacePath, { path: workspacePath });
+          copyPathToClipboard(workspacePath, { threadId: thread.id });
           return;
         }
         case "copy-branch":
           if (thread.branch) {
-            copyBranchToClipboard(thread.branch, { branch: thread.branch });
+            copyBranchToClipboard(thread.branch, { threadId: thread.id });
           }
           return;
         case "copy-thread":
@@ -318,6 +391,9 @@ export function useThreadActionMenu(input: {
           return;
         case "copy-thread-id":
           copyThreadIdToClipboard(thread.id, { threadId: thread.id });
+          return;
+        case "export":
+          void exportThreadArchive(threadRef, thread.title);
           return;
         case "archive": {
           if (confirmThreadArchive) {

@@ -430,7 +430,7 @@ describe("thread action permissions", () => {
     expect(threadPanelStatePresence(target)).toEqual(panelStateCleared);
   });
 
-  it("offers to delete the worktree that only its side chats share", async () => {
+  it("keeps the existing directory even with full source-control permission and side chats", async () => {
     state.scopes
       .get(secondary)!
       .add(AuthOrchestrationOperateScope)
@@ -447,13 +447,8 @@ describe("thread action permissions", () => {
       },
     });
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
-    expect(state.confirm).toHaveBeenCalledOnce();
-    expect(state.requests.map((request) => request.action)).toEqual([
-      "stopSession",
-      "delete",
-      "removeWorktree",
-      "refreshStatus",
-    ]);
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   });
 
   it("clears the drafts of the side chats deleted with it", async () => {
@@ -490,7 +485,7 @@ describe("thread action permissions", () => {
       const result = await useThreadActions().deleteThread(target);
       expect(result._tag).toBe("Success");
       expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
-      expect(state.toasts).toContain("Failed to delete worktree");
+      expect(state.toasts).toEqual([]);
       expect(state.localEffects).toContain("clear-terminal-ui");
     } finally {
       consoleError.mockRestore();

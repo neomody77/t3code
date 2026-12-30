@@ -1,5 +1,14 @@
-import type { OrchestrationV2Subagent } from "@t3tools/contracts";
+import type { OrchestrationV2Subagent, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+export function isInlineSubagent(item: OrchestrationV2TurnItem) {
+  return (
+    item.type === "subagent" &&
+    item.origin === "provider_native" &&
+    item.childThreadId === null &&
+    !item.remoteChild
+  );
+}
 
 const ACTIVE_SUBAGENT_STATUSES = new Set<OrchestrationV2Subagent["status"]>([
   "pending",

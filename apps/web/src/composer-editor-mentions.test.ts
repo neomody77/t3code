@@ -234,3 +234,23 @@ describe("selectionTouchesMentionBoundary", () => {
     ).toBe(true);
   });
 });
+
+describe("wiki links in composer segments", () => {
+  it("parses t3-wiki links as atomic wiki segments", () => {
+    expect(
+      splitPromptIntoComposerSegments(
+        "Read [Architecture](t3-wiki://project%3Ap1%3Adocs/arch.md) now",
+      ),
+    ).toEqual([
+      { type: "text", text: "Read " },
+      {
+        type: "wiki",
+        space: "project:p1:docs",
+        path: "arch.md",
+        label: "Architecture",
+        source: "[Architecture](t3-wiki://project%3Ap1%3Adocs/arch.md)",
+      },
+      { type: "text", text: " now" },
+    ]);
+  });
+});

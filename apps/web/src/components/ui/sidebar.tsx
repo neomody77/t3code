@@ -233,7 +233,7 @@ function SidebarProvider({
     <SidebarContext value={contextValue}>
       <div
         className={cn(
-          "group/sidebar-wrapper flex min-h-svh w-full",
+          "group/sidebar-wrapper flex min-h-svh w-full md:bg-sidebar",
           SIDEBAR_TITLEBAR_CONTROL_SIZE,
           className,
         )}
@@ -405,9 +405,11 @@ function Sidebar({
             side === "left"
               ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
               : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
-            variant === "floating" || variant === "inset"
+            variant === "floating"
               ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
-              : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
+              : variant === "inset"
+                ? "group-data-[collapsible=icon]:w-(--sidebar-width-icon)"
+                : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
             className,
           )}
           data-slot="sidebar-container"
@@ -643,12 +645,29 @@ function SidebarInput({ className, ...props }: Omit<InputProps, "unstyled" | "va
   );
 }
 
+const WORKSPACE_SURFACE_CARD_CLASS =
+  "bg-background md:mr-2 md:mb-2 [[data-sidebar-state=collapsed]_&]:md:ml-2 md:rounded-2xl md:border md:border-border/75 md:shadow-[0_1px_2px_rgb(0_0_0/4%)] dark:md:shadow-none md:overflow-hidden";
+
+function WorkspaceSurfaceCard({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden",
+        WORKSPACE_SURFACE_CARD_CLASS,
+        className,
+      )}
+      data-slot="workspace-surface-card"
+      {...props}
+    />
+  );
+}
+
 function SidebarInset({ className, ...props }: React.ComponentProps<"main">) {
   return (
     <main
       className={cn(
         "relative flex min-w-0 w-full flex-1 flex-col bg-background surface-grain",
-        "md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ms-2 md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ms-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm/5",
+        "md:peer-data-[variant=inset]:bg-sidebar",
         className,
       )}
       data-slot="sidebar-inset"
@@ -894,6 +913,8 @@ export {
   SidebarGroup,
   SidebarHeader,
   SidebarInset,
+  WORKSPACE_SURFACE_CARD_CLASS,
+  WorkspaceSurfaceCard,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,

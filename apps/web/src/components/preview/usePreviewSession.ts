@@ -1,3 +1,4 @@
+import { hostedBrowserEnabled } from "../../lib/coreWorkbench";
 import { useAtomValue } from "@effect/atom-react";
 import {
   parseScopedThreadKey,
@@ -93,7 +94,9 @@ const previewSessionSyncAtom = Atom.family((threadKey: string) => {
 });
 
 export function usePreviewSession(threadRef: ScopedThreadRef): void {
-  useAtomValue(previewSessionSyncAtom(scopedThreadKey(threadRef)));
+  useAtomValue(
+    hostedBrowserEnabled ? previewSessionSyncAtom(scopedThreadKey(threadRef)) : inactiveAtom,
+  );
 }
 
 const inactiveAtom = Atom.make(() => undefined);
@@ -141,7 +144,7 @@ const desktopHostedPreviewSyncAtom = Atom.family((environmentId: EnvironmentId) 
 
 export function useDesktopHostedPreviewSessions(environmentId: EnvironmentId | null): void {
   useAtomValue(
-    isElectron && environmentId !== null
+    hostedBrowserEnabled && isElectron && environmentId !== null
       ? desktopHostedPreviewSyncAtom(environmentId)
       : inactiveAtom,
   );

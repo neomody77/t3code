@@ -116,7 +116,6 @@ export function SidebarSectionHeader(props: {
   /** A muted trailing count. */
   count: number;
   className?: string;
-  dragging?: boolean;
   isDropTarget?: boolean;
   toggle: { expanded: boolean; onToggle: () => void };
 }) {
@@ -130,13 +129,23 @@ export function SidebarSectionHeader(props: {
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("relative mx-0.5 h-8", props.className)}
+      className={cn(
+        "relative mx-0.5 h-8 rounded-md ring-1 ring-inset",
+        props.isDropTarget
+          ? "bg-primary/15 ring-primary/40"
+          : shelf === "working"
+            ? "bg-info/12 ring-info/20 dark:bg-info/20"
+            : shelf === "snoozed"
+              ? "bg-warning/12 ring-warning/20 dark:bg-warning/20"
+              : "bg-success/12 ring-success/20 dark:bg-success/20",
+        props.className,
+      )}
     >
       <CollapsibleSectionHeader
         data-sidebar-row={`shelf:${shelf}`}
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
-        tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
+        tone={props.isDropTarget ? "accent" : "emphasized"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
         accessory={<span className="font-normal tabular-nums">{props.count}</span>}
       >

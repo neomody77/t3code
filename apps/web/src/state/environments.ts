@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   connectionCatalogDisplayUrl,
   hasRelayRoute,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { useState } from "react";
 
@@ -18,6 +19,7 @@ import {
 } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
+import { providersIgnoringCheckedAtAtom } from "./server";
 import { usePreparedConnection } from "./session";
 
 export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
@@ -60,6 +62,20 @@ export function useEnvironments() {
 /** Provider statuses change on every push, so they live apart from the presentations. */
 export function useEnvironmentProviders() {
   return useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+}
+
+const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
+  const byEnvironment = get(environmentPresentations.providersByEnvironmentAtom);
+  const next = new Map<EnvironmentId, ReadonlyArray<ServerProvider>>();
+  for (const environmentId of byEnvironment.keys()) {
+    next.set(environmentId, get(providersIgnoringCheckedAtAtom(environmentId)));
+  }
+  return next;
+}).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
+
+/** Same as `useEnvironmentProviders`, but ignores `checkedAt` churn so status polls don't re-render rows. */
+export function useEnvironmentProvidersIgnoringCheckedAt() {
+  return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {

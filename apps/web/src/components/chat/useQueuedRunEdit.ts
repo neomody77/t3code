@@ -430,7 +430,7 @@ export function useQueuedRunEdit(input: {
   });
 
   // The same move as the queued row's "Send now" while a turn runs.
-  const steerSavedRun = async (edited: EditingQueuedRun) => {
+  const steerTarget = (edited: EditingQueuedRun) => {
     const projection = appAtomRegistry.get(
       environmentThreadDetails.quietThreadAtom({ environmentId, threadId: edited.threadId }),
     )?.projection;
@@ -445,14 +445,7 @@ export function useQueuedRunEdit(input: {
     ) {
       return;
     }
-    await promoteQueuedRun({
-      environmentId,
-      input: {
-        threadId: edited.threadId,
-        queuedRunId: edited.runId,
-        targetRunId: workflow.activeRun.id,
-      },
-    });
+    return workflow.activeRun.id;
   };
 
   const saveEdit = async (
@@ -487,6 +480,13 @@ export function useQueuedRunEdit(input: {
       return;
     }
     // The save's result decides the edit's fate, even if the run starts meanwhile.
+    const steer =
+      submission?.submissionIntent === "alternate" && submission.dispatchMode === "steer";
+    const targetRunId = steer ? steerTarget(editing) : undefined;
+    if (steer && targetRunId === undefined) {
+      setThreadError(editing.threadId, m(msg("Could not send queued message")));
+      return;
+    }
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return;
     const draftBeforeSave = useComposerDraftStore.getState().getComposerDraft(draftTarget);
@@ -547,8 +547,19 @@ export function useQueuedRunEdit(input: {
     focusComposerSoon();
     // A plain submit means "Update queued message"; only the opposite-action shortcut or
     // modifier-click asks to steer, as it does for a new follow-up.
-    if (submission?.submissionIntent === "alternate" && submission.dispatchMode === "steer") {
-      await steerSavedRun(editing);
+    if (targetRunId !== undefined) {
+      const result = await promoteQueuedRun({
+        environmentId,
+        input: {
+          threadId: editing.threadId,
+          queuedRunId: editing.runId,
+          messageId: editing.messageId,
+          targetRunId,
+        },
+      });
+      if (result._tag === "Failure") {
+        setThreadError(editing.threadId, m(msg("Could not send queued message")));
+      }
     }
   };
 

@@ -69,7 +69,9 @@ import {
   resetHeldThreadTimeline,
   resolveThreadSwitchTimeline,
   timelineHasEphemeralPreviewUrls,
+  acceptComposerDispatch,
   createLocalDispatchSnapshot,
+  isComposerDispatchBusy,
   deriveCommittedServerUserMessageIds,
   deriveComposerSendState,
   deriveLockedProvider,
@@ -185,6 +187,52 @@ describe("buildExpiredTerminalContextToastCopy", () => {
     expect(buildExpiredTerminalContextToastCopy(1, "omitted").description).toBe(
       "Re-add it if you want that terminal output included.",
     );
+  });
+});
+
+describe("composer dispatch receipts", () => {
+  it.each(["ready", "running"] as const)(
+    "unlocks a %s thread on receipt while the projection is unchanged",
+    (phase) => {
+      const latestRun =
+        phase === "running"
+          ? { ...completedTurn, status: phase, completedAt: null }
+          : completedTurn;
+      const runtime =
+        phase === "running"
+          ? { ...readySession, status: phase, activeRunId: latestRun.runId }
+          : readySession;
+      const thread = makeThread({ latestRun, runtime });
+      const composerMessageId = MessageId.make("first");
+      const pending = createLocalDispatchSnapshot(thread, { composerMessageId });
+      expect(isComposerDispatchBusy(pending)).toBe(true);
+      const accepted = acceptComposerDispatch(pending, composerMessageId);
+      expect(isComposerDispatchBusy(accepted)).toBe(false);
+      expect(accepted?.startedAt).toBe(pending.startedAt);
+      expect(
+        hasServerAcknowledgedLocalDispatch({
+          localDispatch: accepted,
+          phase,
+          latestRun,
+          runtime,
+          hasPendingApproval: false,
+          hasPendingUserInput: false,
+          threadError: null,
+        }),
+      ).toBe(false);
+
+      const next = createLocalDispatchSnapshot(thread, {
+        composerMessageId: MessageId.make("next"),
+      });
+      expect(isComposerDispatchBusy(acceptComposerDispatch(next, composerMessageId))).toBe(true);
+    },
+  );
+
+  it("does not release a draft or revive a cleared dispatch on a late receipt", () => {
+    const id = MessageId.make("previous");
+    const draft = createLocalDispatchSnapshot(makeThread());
+    expect(isComposerDispatchBusy(acceptComposerDispatch(draft, id))).toBe(true);
+    expect(acceptComposerDispatch(null, id)).toBeNull();
   });
 });
 
@@ -791,6 +839,17 @@ describe("resolveComposerProviderSelection", () => {
     });
 
     expect(selection.selectedProviderEntry).toBeUndefined();
+  });
+
+  it("blocks sending agy-cli models even when hosted on a supported driver", () => {
+    const provider = entry("claudeAgent", "claudeAgent", {
+      status: "ready",
+      models: [{ slug: "claude-sonnet-5-5", name: "Sonnet", isCustom: false, capabilities: null }],
+    }).snapshot;
+
+    expect(getAntigravitySendBlockReason(provider, "agy-cli/gemini-4-neon")).toBe(
+      "That Antigravity model is no longer available. Choose another model.",
+    );
   });
 });
 

@@ -270,25 +270,31 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("checks shortly after startup and then every four hours", () => {
-    const harness = makeHarness();
+  it.effect(
+    "makes no automatic checks after startup or four hours; manual checks still work",
+    () => {
+      const harness = makeHarness();
 
-    return Effect.scoped(
-      Effect.gen(function* () {
-        const updates = yield* DesktopUpdates.DesktopUpdates;
-        yield* updates.configure;
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
 
-        yield* TestClock.adjust("15 seconds");
-        assert.equal(harness.checkCount(), 1);
+          yield* TestClock.adjust("15 seconds");
+          assert.equal(harness.checkCount(), 0);
 
-        yield* TestClock.adjust("3 hours");
-        assert.equal(harness.checkCount(), 1);
+          yield* TestClock.adjust("3 hours");
+          assert.equal(harness.checkCount(), 0);
 
-        yield* TestClock.adjust("1 hour");
-        assert.equal(harness.checkCount(), 2);
-      }),
-    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-  });
+          yield* TestClock.adjust("1 hour");
+          assert.equal(harness.checkCount(), 0);
+
+          yield* updates.check("manual");
+          assert.equal(harness.checkCount(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 
   it.effect.each([
     { action: "download", offer: "update-available", found: null, accepted: true },

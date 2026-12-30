@@ -234,9 +234,7 @@ export function fileAttachmentCapabilityBlockReason(
 export function attachmentsToReleaseOnUploadCapabilityLoss(
   attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
 ): Array<ComposerImageAttachment | ComposerFileAttachment> {
-  return attachments.filter(
-    (attachment) => !(attachment.type === "file" && attachment.uploadedAttachmentId !== undefined),
-  );
+  return attachments.filter((attachment) => attachment.uploadedAttachmentId === undefined);
 }
 
 function isOnlyFileNames(text: string, files: ReadonlyArray<File>): boolean {

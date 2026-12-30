@@ -27,12 +27,14 @@ import {
   type ReactElement,
 } from "react";
 import * as DateTime from "effect/DateTime";
-import { Atom, AsyncResult } from "effect/reactivity";
+import { RegistryContext } from "@effect/atom-react";
+import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import "~/index.css";
 
-import { environmentThreadDetails } from "../../state/threads";
+import * as Effect from "effect/Effect";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -377,6 +379,240 @@ describe("MessagesTimeline work rows", () => {
       />,
     );
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+  });
+
+  it("keeps inline native subagents independent through live updates and completion", async () => {
+    setup();
+    using interrupt = vi
+      .spyOn(threadEnvironment.interruptTurn, "run")
+      .mockReturnValue(Effect.succeed({ sequence: 1 }));
+    const start = Date.parse(CREATED_AT);
+    const task = (id: string, canStop: boolean) => ({
+      id,
+      subagentId: id,
+      origin: "provider_native",
+      childThreadId: null,
+      threadId: "thread-1",
+      runId: "run-1",
+      providerInstanceId: "claudeAgent",
+      driver: "claudeAgent",
+      title: id,
+      prompt: `Instructions for ${id}`,
+      progress: "Read\nSearch",
+      result: null as string | null,
+      canStop,
+      status: "running",
+      startedAt: DateTime.makeUnsafe(start),
+      completedAt: null as DateTime.Utc | null,
+      updatedAt: DateTime.makeUnsafe(start),
+    });
+    const first = task("Check imports", true);
+    const second = task("Inspect styles", false);
+    const tasks = [first, second];
+    const state = (subagents: typeof tasks) => ({
+      projection: { subagents, turnItems: [], visibleTurnItems: [] },
+    });
+    const atom = Atom.make(state(tasks)).pipe(Atom.keepAlive);
+    using _threadAtom = vi
+      .spyOn(environmentThreadDetails, "threadAtom")
+      .mockReturnValue(atom as never);
+    const registry = AtomRegistry.make();
+    onTestFinished(() => registry.dispose());
+    const onOpenThread = vi.fn();
+    const props = { ...baseProps(), isWorking: true, onOpenThread };
+    const timeline = (canOperateThread: boolean) => (
+      <RegistryContext.Provider value={registry}>
+        <MessagesTimeline
+          {...props}
+          canOperateThread={canOperateThread}
+          timelineEntries={tasks.map((task) => ({
+            kind: "event",
+            id: task.id,
+            createdAt: CREATED_AT,
+            projectedItem: v2Item("subagent", task),
+          }))}
+        />
+      </RegistryContext.Provider>
+    );
+    await using screen = await renderElement(timeline(false));
+    screen.container.style.cssText =
+      "height: 700px; width: 390px; display: flex; flex-direction: column;";
+    const imports = screen.getByRole("button", { name: "Inspect Check imports" });
+    const styles = screen.getByRole("button", { name: "Inspect Inspect styles" });
+    await expect.element(imports).toBeVisible();
+    await expect.element(styles).toBeVisible();
+    await expect.element(imports.getByRole("status", { name: "Running" })).toBeVisible();
+    expect(screen.buttons(/Stop subagent/)).toHaveLength(0);
+    await imports.click();
+    const details = page.getByRole("dialog");
+    await expect.element(details).toBeVisible();
+    await expect.poll(() => details.element().textContent).toContain(first.prompt);
+    await expect.poll(() => details.element().textContent).toContain("Read\nSearch");
+    expect(details.getByRole("button", { name: /Stop subagent/ }).elements()).toHaveLength(0);
+    await details.getByRole("button", { name: "Close" }).click();
+    await expect.element(details).not.toBeInTheDocument();
+    await screen.rerender(timeline(true));
+    const backgroundRow = imports.element();
+    await imports.click();
+    await expect
+      .element(details.getByRole("button", { name: "Stop subagent Check imports" }))
+      .toBeVisible();
+    await details.getByRole("button", { name: "Stop subagent Check imports" }).click();
+    expect(interrupt).toHaveBeenCalledExactlyOnceWith(registry, {
+      environmentId: ENVIRONMENT_ID,
+      input: { threadId: "thread-1", subagentId: first.id },
+    });
+    const update = {
+      ...first,
+      activitySteps: [
+        { seq: 3, at: CREATED_AT, kind: "tool", label: "Read file", status: "completed" },
+        { seq: 4, at: CREATED_AT, kind: "progress", label: "Checking types", status: "info" },
+      ],
+      progress: "Read\nSearch\nTypecheck",
+      updatedAt: DateTime.makeUnsafe(start + 14000),
+    };
+    await act(() => registry.set(atom, state([update, second])));
+    await expect
+      .poll(() => details.element().textContent)
+      .toContain("Only recent steps are available.");
+    expect(Array.from(details.element().querySelectorAll("li"), (li) => li.textContent)).toEqual([
+      expect.stringContaining("Read file"),
+      expect.stringContaining("Checking types"),
+    ]);
+    expect(details.element().textContent).not.toContain("Typecheck");
+    expect(backgroundRow.textContent).toContain("Typecheck");
+    const completedAt = DateTime.makeUnsafe(start + 20000);
+    const done = {
+      ...update,
+      status: "completed",
+      result: "No issues\nTwo checks passed",
+      updatedAt: completedAt,
+      completedAt,
+    };
+    await act(() => registry.set(atom, state([done, second])));
+    await expect.poll(() => details.element().textContent).toContain(done.result);
+    expect(details.element().textContent).toContain("20s");
+    await details.getByRole("button", { name: "Close" }).click();
+    await expect.element(details).not.toBeInTheDocument();
+    await expect.poll(() => imports.element().textContent).toContain("20s");
+    await expect.poll(() => imports.element().textContent).toContain("No issues");
+    await expect.element(styles.getByRole("status", { name: "Running" })).toBeVisible();
+    await act(() => registry.set(atom, state([update, second])));
+    await imports.click();
+    const popup = details.element();
+    expect(popup.textContent).toContain("Checking types");
+    expect(backgroundRow.isConnected).toBe(true);
+    const collapsed = (routeThreadKey = props.routeThreadKey, environmentId = ENVIRONMENT_ID) => (
+      <RegistryContext.Provider value={registry}>
+        <MessagesTimeline
+          {...props}
+          routeThreadKey={routeThreadKey}
+          activeThreadEnvironmentId={environmentId}
+          isWorking={false}
+          canOperateThread
+          timelineEntries={[
+            {
+              kind: "event",
+              id: done.id,
+              createdAt: CREATED_AT,
+              projectedItem: v2Item("subagent", done),
+            },
+          ]}
+        />
+      </RegistryContext.Provider>
+    );
+    await screen.rerender(collapsed());
+    await expect.poll(() => backgroundRow.isConnected).toBe(false);
+    expect(details.element()).toBe(popup);
+    await act(() => registry.set(atom, state([])));
+    await expect.poll(() => details.element().textContent).toContain(done.result);
+    const final = {
+      ...done,
+      result: "Final report",
+      updatedAt: DateTime.makeUnsafe(start + 21000),
+    };
+    await act(() =>
+      registry.set(
+        atom,
+        state([
+          { ...final, threadId: "other", result: "Wrong thread" },
+          { ...final, runId: "other", result: "Wrong run" },
+          final,
+        ]),
+      ),
+    );
+    await expect.poll(() => details.element().textContent).toContain(final.result);
+    await details.getByRole("button", { name: "Close" }).click();
+    await act(() => registry.set(atom, state([])));
+    await screen.getByRole("button", { name: /^Worked for/ }).click();
+    await expect.poll(() => imports.element().textContent).toContain("No issues");
+    expect(details.getByRole("button", { name: /Stop subagent/ }).elements()).toHaveLength(0);
+    await imports.click();
+    await expect.element(details).toBeVisible();
+    await screen.rerender(
+      collapsed(props.routeThreadKey, EnvironmentId.make("environment-linked")),
+    );
+    await expect.element(details).not.toBeInTheDocument();
+    await screen.rerender(collapsed());
+    await expect.element(details).not.toBeInTheDocument();
+    await imports.click();
+    await expect.element(details).toBeVisible();
+    await screen.rerender(collapsed(`${props.routeThreadKey}-other`));
+    await expect.element(details).not.toBeInTheDocument();
+    expect(onOpenThread).not.toHaveBeenCalled();
+  });
+
+  it("shows a clickable subagents button beside a settled turn fold", async () => {
+    setup();
+    const start = Date.parse(CREATED_AT);
+    const makeSubagent = (id: string, title: string) => ({
+      id,
+      subagentId: id,
+      origin: "provider_native",
+      childThreadId: null,
+      threadId: "thread-1",
+      runId: "run-1",
+      providerInstanceId: "claudeAgent",
+      driver: "claudeAgent",
+      title,
+      prompt: `Prompt for ${title}`,
+      result: `Done ${title}`,
+      status: "completed",
+      startedAt: DateTime.makeUnsafe(start),
+      completedAt: DateTime.makeUnsafe(start + 5000),
+      updatedAt: DateTime.makeUnsafe(start + 5000),
+    });
+    const onOpenSubagents = vi.fn();
+    await using screen = await renderElement(
+      <MessagesTimeline
+        {...baseProps()}
+        isWorking={false}
+        onOpenSubagents={onOpenSubagents}
+        timelineEntries={[
+          message("Investigate this", { role: "user", runId: RunId.make("run-1") }, "user-1"),
+          {
+            kind: "event",
+            id: "sub-1",
+            createdAt: CREATED_AT,
+            projectedItem: v2Item("subagent", makeSubagent("sub-1", "Check imports")),
+          },
+          {
+            kind: "event",
+            id: "sub-2",
+            createdAt: CREATED_AT,
+            projectedItem: v2Item("subagent", makeSubagent("sub-2", "Check styles")),
+          },
+          message("All done.", { role: "assistant", runId: RunId.make("run-1") }, "assistant-1"),
+        ]}
+      />,
+    );
+    screen.container.style.cssText =
+      "height: 700px; width: 480px; display: flex; flex-direction: column;";
+    const trigger = screen.getByRole("button", { name: "Open subagents (2 subagents)" });
+    await expect.element(trigger).toBeVisible();
+    expect(trigger.element().hasAttribute("data-turn-subagents-trigger")).toBe(true);
+    await trigger.click();
+    expect(onOpenSubagents).toHaveBeenCalledTimes(1);
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -2545,4 +2781,92 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByRole("button", { name: "Open the current tab", exact: true }))
     .toBeVisible();
+});
+
+it("keeps activity below consecutive steers while an earlier Agent tool runs", async () => {
+  setup();
+  const runId = RunId.make("run-agent");
+  const steer = (text: string) => message(text, { runId, inputIntent: "steer" }, text);
+  const tool = (name: string, toolLifecycleStatus: "inProgress" | "completed") =>
+    work(name, {
+      runId,
+      label: name,
+      toolTitle: name,
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolLifecycleStatus,
+    });
+  const entries = [
+    message("Review changes", { runId, inputIntent: "turn_start" }),
+    tool("Read", "completed"),
+    steer("Check tests"),
+    message(
+      "I will ask a second reviewer.",
+      { role: "assistant", runId, streaming: true },
+      "commentary",
+    ),
+    tool("Agent", "inProgress"),
+    steer("Include edge cases"),
+    steer("Summarize findings"),
+  ];
+  const props = baseProps();
+  const ui = (
+    timelineEntries: Entry[],
+    isWorking = true,
+    pendingApprovals: PendingApproval[] = [],
+  ) => (
+    <MessagesTimeline
+      {...props}
+      timelineEntries={timelineEntries}
+      isWorking={isWorking}
+      pendingApprovals={pendingApprovals}
+      activeTurnStartedAt={CREATED_AT}
+      latestRun={{
+        runId,
+        status: isWorking ? "running" : "interrupted",
+        startedAt: CREATED_AT,
+        completedAt: isWorking ? null : CREATED_AT,
+      }}
+    />
+  );
+  const container = document.createElement("div");
+  container.style.cssText = "height:600px;width:900px;display:flex;flex-direction:column";
+  await using screen = await render(ui(entries), { container });
+  await expect.element(screen.getByText("Summarize findings")).toBeVisible();
+  const thinking = () =>
+    container.querySelectorAll<HTMLElement>('[data-timeline-row-kind="thinking"]');
+  expect(thinking()).toHaveLength(1);
+  expect(thinking()[0]).toBeVisible();
+  expect(thinking()[0]?.textContent).toContain("Thinking");
+  expect(thinking()[0]!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    screen.getByText("Summarize findings").element().getBoundingClientRect().bottom,
+  );
+  expect(container.querySelectorAll('[data-timeline-row-kind="work-live"]')).toHaveLength(1);
+  await screen.rerender(
+    ui(entries, true, [
+      {
+        requestId: RuntimeRequestId.make("agent-approval"),
+        requestKind: "command",
+        createdAt: CREATED_AT,
+        detail: "Run tests",
+        reason: "Needs permission",
+        fullAccessOverride: "ask_rule",
+        responseCapability: "live",
+      },
+    ]),
+  );
+  expect(thinking()).toHaveLength(0);
+  await screen.rerender(ui(entries.slice(0, -2)));
+  expect(thinking()).toHaveLength(0);
+  await screen.rerender(
+    ui([
+      ...entries,
+      message("Here are the results", { role: "assistant", runId, streaming: true }, "reply"),
+    ]),
+  );
+  expect(thinking()).toHaveLength(0);
+  await screen.rerender(ui(entries));
+  expect(thinking()).toHaveLength(1);
+  await screen.rerender(ui(entries, false));
+  expect(thinking()).toHaveLength(0);
 });

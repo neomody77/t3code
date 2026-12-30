@@ -1,3 +1,4 @@
+import { retainClientRecordingFor } from "../clientDiagnosticsScope";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
 import { ThreadRouteView } from "../components/ThreadRouteView";
@@ -52,6 +53,9 @@ function retainThreadFindForRouteMatch(
   params: Partial<Record<"environmentId" | "threadId", string>>,
 ) {
   const target = resolveThreadRouteTarget(params);
+  if (!modalPage && target?.kind === "server") {
+    retainClientRecordingFor(target.threadRef.environmentId);
+  }
   retainThreadFindForRoute({
     modalPage,
     threadRef: target?.kind === "server" ? target.threadRef : null,

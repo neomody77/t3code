@@ -18,7 +18,6 @@ import {
   settingsNavGroups,
   SETTINGS_SEARCH_ITEMS,
   sourceControlHostSearchItems,
-  sourceControlHostSettingsSearchId,
   type SettingsSearchItem,
 } from "./settingsSearch";
 
@@ -71,7 +70,7 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
+  it("keeps removed Secrets settings out of nav and search even for older capable servers", () => {
     const availability = {
       hasCloudPublicConfig: false,
       hasEnvironment: true,
@@ -89,8 +88,8 @@ describe("searchSettings", () => {
           hasSecretProvidersEnvironment: enabled,
         }),
       ).map((item) => item.to);
-      expect(navPaths.includes("/settings/secrets")).toBe(enabled);
-      expect(searchPaths.includes("/settings/secrets")).toBe(enabled);
+      expect(navPaths.includes("/settings/secrets")).toBe(false);
+      expect(searchPaths.includes("/settings/secrets")).toBe(false);
     }
   });
 
@@ -100,11 +99,16 @@ describe("searchSettings", () => {
     }
   });
 
-  it("finds the Scheduled tasks page", () => {
-    expect(searchSettings("scheduled tasks")[0]).toMatchObject({
-      id: "scheduled-tasks",
-      to: "/settings/scheduled-tasks",
-    });
+  it("keeps removed scheduled tasks and browser controls out of search", () => {
+    expect(searchSettings("scheduled tasks")).toEqual([]);
+    expect(searchSettings("Custom search URL")).toEqual([]);
+    for (const query of [
+      "Git fetch interval",
+      "Automatic worktree cleanup",
+      "Delete settled worktrees",
+    ]) {
+      expect(searchSettings(query)).toEqual([]);
+    }
   });
 
   it("matches normalized title substrings", () => {
@@ -114,7 +118,7 @@ describe("searchSettings", () => {
     expect(searchSettings("thè\u{1ab0}mes")[0]?.id).toBe("theme");
     const localeLowerCase = vi.spyOn(String.prototype, "toLocaleLowerCase").mockReturnValue("gıt");
     try {
-      expect(searchSettings("GIT")[0]?.id).toBe("git-fetch-interval");
+      expect(searchSettings("THEME")[0]?.id).toBe("theme");
       expect(localeLowerCase).not.toHaveBeenCalled();
     } finally {
       localeLowerCase.mockRestore();
@@ -237,11 +241,8 @@ describe("searchSettings", () => {
 
   it("finds rows by the titles shown on their pages", () => {
     for (const [title, id] of [
-      ["Automatic worktree cleanup", "storage-worktrees"],
-      ["Delete settled worktrees", "storage-worktrees"],
       ["Delete old browser artifacts", "storage-artifacts"],
       ["Delete old rotated logs", "storage-artifacts"],
-      ["Custom search URL", "browser-search-engine"],
       ["Native sessions", "providers"],
       ["CODEX_HOME path", "providers"],
       ["Shadow home path", "providers"],
@@ -358,9 +359,7 @@ describe("source control host search items", () => {
   it("lists a host by its label, its keywords, and its settings fields", () => {
     const items = sourceControlHostSearchItems([UNKNOWN_SOURCE_CONTROL_CLIENT, definition]);
     expect(items.map((item) => decodeMsg(item.title))).toEqual(["Example credentials"]);
-    expect(searchSettings("sample apitoken", items).map((item) => item.id)).toEqual([
-      sourceControlHostSettingsSearchId("example"),
-    ]);
+    expect(searchSettings("sample apitoken", items)).toEqual([]);
   });
 
   it("lists a host with credentials by its accounts, token and CLI", () => {
@@ -378,14 +377,12 @@ describe("source control host search items", () => {
       },
     ]);
     expect(items.map((item) => decodeMsg(item.title))).toEqual(["Example accounts and token"]);
-    expect(searchSettings("ex switch accounts", items)).toHaveLength(1);
+    expect(searchSettings("ex switch accounts", items)).toEqual([]);
   });
 
-  it("finds the built-in hosts by their own words", () => {
-    expect(searchSettings("codeberg").map((item) => item.id)).toContain("source-control");
-    expect(searchSettings("ghes").map((item) => item.id)).toContain(
-      sourceControlHostSettingsSearchId("github"),
-    );
+  it("keeps built-in forge integrations out of product search", () => {
+    expect(searchSettings("codeberg")).toEqual([]);
+    expect(searchSettings("ghes")).toEqual([]);
   });
 });
 

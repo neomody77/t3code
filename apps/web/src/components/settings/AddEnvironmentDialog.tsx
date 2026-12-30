@@ -10,6 +10,8 @@ import {
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import {
+  isTailcatPairingUrl,
+  parseTailcatPairingUrl,
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
@@ -420,6 +422,16 @@ export function AddEnvironmentDialog({
     );
   };
 
+  const parsedTailcatLink = (() => {
+    const trimmed = savedBackendHost.trim();
+    if (!isTailcatPairingUrl(trimmed)) return null;
+    try {
+      return parseTailcatPairingUrl(trimmed);
+    } catch {
+      return null;
+    }
+  })();
+
   const renderRemoteFields = () => (
     <div className="space-y-3">
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
@@ -430,6 +442,13 @@ export function AddEnvironmentDialog({
           <Input
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Enter" && savedBackendHost.trim().length > 0) {
+                event.preventDefault();
+                void handleAddSavedBackend();
+              }
+            }}
             placeholder="backend.example.com"
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -449,9 +468,20 @@ export function AddEnvironmentDialog({
         </label>
       </div>
       <div>
-        <span className="mt-1 block text-2xs text-muted-foreground">
-          <T>Paste a full pairing URL here to fill both fields automatically.</T>
-        </span>
+        {parsedTailcatLink ? (
+          <span className="mt-1 block text-2xs text-muted-foreground">
+            <T>
+              Tailcat link detected · port <Var>{parsedTailcatLink.remotePort}</Var>
+            </T>
+          </span>
+        ) : (
+          <span className="mt-1 block text-2xs text-muted-foreground">
+            <T>
+              Paste an HTTP(S) or Tailcat (t3lite://tailcat?...) pairing link to fill both fields
+              automatically.
+            </T>
+          </span>
+        )}
       </div>
     </div>
   );

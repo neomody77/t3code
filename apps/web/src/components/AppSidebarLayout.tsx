@@ -12,6 +12,7 @@ import { useLocation, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { getNativeMacBridge } from "../connection/nativeMacBridge";
 import { isElectron } from "../env";
 import {
   releaseThreadUndoShortcut,
@@ -68,7 +69,7 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 
-const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
+const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 78px)";
 
 function subscribeToViewportWidth(onChange: () => void): () => void {
   window.addEventListener("resize", onChange);
@@ -82,6 +83,10 @@ function readViewportWidth(): number {
 // Cache the synchronous fullscreen IPC read until subscription.
 let windowFullscreenSnapshot: boolean | null = null;
 
+function isMacosNativeApp(): boolean {
+  return getNativeMacBridge()?.platform === "darwin";
+}
+
 function macosDesktopBridge() {
   if (!isElectron || !isMacPlatform(navigator.platform)) return null;
   return window.desktopBridge ?? null;
@@ -90,28 +95,49 @@ function macosDesktopBridge() {
 function subscribeToWindowFullscreen(onChange: () => void): () => void {
   const bridge = macosDesktopBridge();
   if (
-    typeof bridge?.getWindowFullscreenState !== "function" ||
-    typeof bridge.onWindowFullscreenStateChange !== "function"
+    typeof bridge?.getWindowFullscreenState === "function" &&
+    typeof bridge.onWindowFullscreenStateChange === "function"
   ) {
-    return () => {};
+    const unsubscribe = bridge.onWindowFullscreenStateChange((fullscreen) => {
+      windowFullscreenSnapshot = fullscreen;
+      onChange();
+    });
+    // The window may have changed state between the first render and this subscription.
+    windowFullscreenSnapshot = bridge.getWindowFullscreenState();
+    return () => {
+      unsubscribe();
+      windowFullscreenSnapshot = null;
+    };
   }
-  const unsubscribe = bridge.onWindowFullscreenStateChange((fullscreen) => {
-    windowFullscreenSnapshot = fullscreen;
-    onChange();
-  });
-  // The window may have changed state between the first render and this subscription.
-  windowFullscreenSnapshot = bridge.getWindowFullscreenState();
-  return () => {
-    unsubscribe();
-    windowFullscreenSnapshot = null;
-  };
+  const nativeMac = getNativeMacBridge();
+  if (
+    nativeMac?.platform === "darwin" &&
+    typeof nativeMac.shell.isFullscreen === "function" &&
+    typeof nativeMac.shell.onFullscreenChange === "function"
+  ) {
+    const unsubscribe = nativeMac.shell.onFullscreenChange((fullscreen) => {
+      windowFullscreenSnapshot = fullscreen;
+      onChange();
+    });
+    windowFullscreenSnapshot = nativeMac.shell.isFullscreen();
+    return () => {
+      unsubscribe();
+      windowFullscreenSnapshot = null;
+    };
+  }
+  return () => {};
 }
 
 function readWindowFullscreen(): boolean {
   if (windowFullscreenSnapshot === null) {
     const getWindowFullscreenState = macosDesktopBridge()?.getWindowFullscreenState;
+    const nativeMac = getNativeMacBridge();
     windowFullscreenSnapshot =
-      typeof getWindowFullscreenState === "function" ? getWindowFullscreenState() : false;
+      typeof getWindowFullscreenState === "function"
+        ? getWindowFullscreenState()
+        : nativeMac?.platform === "darwin" && typeof nativeMac.shell.isFullscreen === "function"
+          ? nativeMac.shell.isFullscreen()
+          : false;
   }
   return windowFullscreenSnapshot;
 }
@@ -435,7 +461,7 @@ export function AppSidebarLayout({
   const pathname = useLocation({ select: (location) => location.pathname });
   const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
-  const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+  const isMacosDesktop = (isElectron || isMacosNativeApp()) && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -478,6 +504,7 @@ export function AppSidebarLayout({
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
             <Sidebar
               side="left"
+              variant="inset"
               collapsible="offcanvas"
               data-app-sidebar=""
               {...sidebarArea}

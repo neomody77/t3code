@@ -2,6 +2,7 @@ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-m
 import type { AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { collectWikiLinks } from "@t3tools/shared/wikiLinks";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
@@ -39,6 +40,13 @@ export type ComposerPromptSegment =
       type: "context-reference";
       kind: string;
       contextId: string;
+      label: string;
+      source: string;
+    }
+  | {
+      type: "wiki";
+      space: string;
+      path: string;
       label: string;
       source: string;
     };
@@ -107,12 +115,14 @@ export function collectComposerPromptInlineTokens(text: string) {
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
   const citations = collectAssistantCitations(text);
   const references = collectComposerContextReferences(text);
-  if (citations.length === 0 && references.length === 0) return tokens;
+  const wikiLinks = collectWikiLinks(text);
+  if (citations.length === 0 && references.length === 0 && wikiLinks.length === 0) return tokens;
 
   // An unfinished @ mention can otherwise consume the start of a link label.
   const links = [
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
+    ...wikiLinks.map((match) => ({ ...match, type: "wiki" as const })),
   ];
   return [
     ...tokens.filter(
@@ -146,6 +156,14 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
         type: "context-reference",
         kind: match.kind,
         contextId: match.contextId,
+        label: match.label,
+        source: match.source,
+      });
+    } else if (match.type === "wiki") {
+      segments.push({
+        type: "wiki",
+        space: match.space,
+        path: match.path,
         label: match.label,
         source: match.source,
       });

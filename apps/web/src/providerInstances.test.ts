@@ -508,7 +508,7 @@ describe("resolveDefaultProviderModelSelection", () => {
     expect(resolveDefaultProviderModelSelection(providers, stored)).toBe(stored);
   });
 
-  it("replaces a stale stored instance with the first ready instance and its model", () => {
+  it("requires an explicit provider choice when the stored instance was removed", () => {
     const providers = [
       provider({
         provider: ProviderDriverKind.make("codex"),
@@ -528,7 +528,7 @@ describe("resolveDefaultProviderModelSelection", () => {
         instanceId: ProviderInstanceId.make("removed-provider"),
         model: "stale-model",
       }),
-    ).toEqual({ instanceId: "claudeAgent", model: "claude-opus-4-8" });
+    ).toBeNull();
   });
 
   // regression: #4117 users without Codex got a broken default provider

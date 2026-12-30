@@ -1,3 +1,4 @@
+import { retiredWorkbenchCommands } from "../../lib/coreWorkbench";
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
@@ -40,6 +41,7 @@ export type SettingsPath =
   | "/settings/maintenance"
   | "/settings/labs"
   | "/settings/about"
+  | "/settings/plugins"
   | "/settings/archived";
 
 export type SettingsSearchScope =
@@ -118,6 +120,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
+  "/settings/plugins": msg("Plugins"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg("Archive"),
 };
@@ -173,11 +176,34 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   {
     heading: msg("More"),
     headingHidden: true,
-    paths: ["/settings/maintenance", "/settings/labs", "/settings/about", "/settings/archived"],
+    paths: [
+      "/settings/plugins",
+      "/settings/maintenance",
+      "/settings/labs",
+      "/settings/about",
+      "/settings/archived",
+    ],
   },
 ];
 
-const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+const REMOVED_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set([
+  "/settings/worktrees",
+  "/settings/diffs",
+  "/settings/browser",
+  "/settings/devices",
+  "/settings/scheduled-tasks",
+  "/settings/source-control",
+  "/settings/voice",
+  "/settings/labs",
+  "/settings/secrets",
+]);
+
+const CORE_SETTINGS_NAV_GROUPS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+  ...group,
+  paths: group.paths.filter((path) => !REMOVED_SETTINGS_PATHS.has(path)),
+})).filter((group) => group.paths.length > 0);
+
+const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = CORE_SETTINGS_NAV_GROUPS.map((group) => ({
   ...group,
   paths: group.paths.filter((path) => path !== "/settings/secrets"),
 }));
@@ -185,7 +211,7 @@ const SETTINGS_NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) 
 /** Sidebar groups; Secrets shows only when some environment's server enables secret providers. */
 export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
   return hasSecretProvidersEnvironment
-    ? ALL_SETTINGS_NAV_GROUPS
+    ? CORE_SETTINGS_NAV_GROUPS
     : SETTINGS_NAV_GROUPS_WITHOUT_SECRETS;
 }
 
@@ -1511,6 +1537,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     secretProvidersOnly: true,
   },
   {
+    id: "plugins",
+    title: msg("Plugins"),
+    to: "/settings/plugins",
+    searchTerms: [msg("extensions wiki mcp addons")],
+  },
+  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
@@ -1545,6 +1577,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
+  "/settings/plugins": "environment",
   "/settings/archived": "project-defaults",
 };
 
@@ -1670,6 +1703,10 @@ export function filterAvailableSettingsSearchItems(
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
+      !REMOVED_SETTINGS_PATHS.has(item.to) &&
+      item.id !== "pull-request-routing" &&
+      item.id !== "git-fetch-interval" &&
+      !retiredWorkbenchCommands.has(item.id.replace(/^keybinding-/, "")) &&
       (!item.cloudOnly || availability.hasCloudPublicConfig) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
@@ -1695,6 +1732,10 @@ export function settingsForThisPlatform(
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   return items.filter(
     (item) =>
+      !REMOVED_SETTINGS_PATHS.has(item.to) &&
+      item.id !== "pull-request-routing" &&
+      item.id !== "git-fetch-interval" &&
+      !retiredWorkbenchCommands.has(item.id.replace(/^keybinding-/, "")) &&
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&

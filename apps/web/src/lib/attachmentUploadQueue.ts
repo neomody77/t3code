@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { uploadFile } from "../connection/dataChannel";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -41,7 +42,6 @@ import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentU
 import { m } from "../i18n/messages";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
-const UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 interface AttachmentUploadStore {
   readonly uploadsByImageId: Readonly<Record<string, AttachmentUploadState>>;
@@ -95,12 +95,16 @@ export function readAttachmentUpload(imageId: string): AttachmentUploadState | u
 }
 
 function resolveCurrentFileDraftTarget(job: DraftFileOwner): ComposerThreadTarget | undefined {
-  if (job.draftTarget === undefined || job.image.type !== "file") {
+  if (job.draftTarget === undefined) {
     return undefined;
   }
   const store = useComposerDraftStore.getState();
   for (const [key, draft] of Object.entries(store.draftsByThreadKey)) {
-    if (!draft.files.some((file) => file.id === job.image.id)) {
+    if (
+      !(job.image.type === "image" ? draft.images : draft.files).some(
+        (file) => file.id === job.image.id,
+      )
+    ) {
       continue;
     }
     const draftSession = store.draftThreadsByThreadKey[key];
@@ -142,35 +146,23 @@ function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string)
   });
 }
 
-function uploadBytes(input: {
-  readonly url: string;
-  readonly file: File;
-  readonly mimeType: string;
-  readonly signal: AbortSignal;
-  readonly onProgress: (progress: number) => void;
-}): Promise<void> {
-  const xhr = new XMLHttpRequest();
-  return new Promise<void>((resolve, reject) => {
-    xhr.open("POST", input.url, true);
-    xhr.timeout = UPLOAD_TIMEOUT_MS;
-    xhr.setRequestHeader("Content-Type", input.mimeType);
-    xhr.upload.addEventListener("progress", (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        input.onProgress(event.loaded / event.total);
-      }
-    });
-    xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
-      } else {
-        reject(new Error(m(msg("Upload rejected ({status})", { status: xhr.status }))));
-      }
-    });
-    xhr.addEventListener("error", () => reject(new Error(m(msg("Upload failed")))));
-    xhr.addEventListener("timeout", () => reject(new Error(m(msg("Upload timed out")))));
-    xhr.addEventListener("abort", () => reject(new Error(m(msg("Upload cancelled")))));
-    input.signal.addEventListener("abort", () => xhr.abort(), { once: true });
-    xhr.send(input.file);
+// Once either transport may have sent a write, only explicit retry may start another.
+const dispatchedUploads = new WeakSet<UploadJob>();
+
+function uploadBytes(
+  job: UploadJob,
+  input: {
+    readonly url: string;
+    readonly file: File;
+    readonly mimeType: string;
+    readonly signal: AbortSignal;
+    readonly onProgress: (progress: number) => void;
+  },
+): Promise<void> {
+  return uploadFile({
+    ...input,
+    environmentId: job.environmentId,
+    onDispatch: () => dispatchedUploads.add(job),
   });
 }
 
@@ -278,7 +270,7 @@ const uploadJob = Effect.fn("WebAttachmentUploads.upload")(function* (job: Uploa
     transport: (url) =>
       Effect.tryPromise({
         try: (signal) =>
-          uploadBytes({
+          uploadBytes(job, {
             url,
             file,
             mimeType,
@@ -399,7 +391,6 @@ export function startAttachmentUpload(input: {
     ...(input.draftTarget !== undefined ? { draftTarget: input.draftTarget } : {}),
     ...(previous ? { previous } : {}),
     ...(!input.force &&
-    input.image.type === "file" &&
     input.image.uploadEnvironmentId === input.environmentId &&
     input.image.uploadedAttachmentId
       ? { persistedAttachmentId: input.image.uploadedAttachmentId }
@@ -432,6 +423,7 @@ export function startAttachmentUpload(input: {
           Effect.sync(() => {
             if (
               ownsImage() &&
+              !dispatchedUploads.has(job) &&
               readAttachmentUpload(input.image.id)?.status === "failed" &&
               isConnected()
             ) {
@@ -642,7 +634,6 @@ export function releaseDraftAttachment(
   attachment: ComposerImageAttachment | ComposerFileAttachment,
 ): void {
   if (
-    attachment.type === "file" &&
     attachment.uploadedAttachmentId !== undefined &&
     attachment.uploadEnvironmentId !== undefined
   ) {

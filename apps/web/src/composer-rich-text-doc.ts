@@ -834,6 +834,17 @@ function atomJsonForSegment(
       attrs: { citation: segment.citation, source: segment.source, citeKey: randomNodeKey() },
     };
   }
+  if (segment.type === "wiki") {
+    return {
+      type: "composer-wiki",
+      attrs: {
+        space: segment.space,
+        path: segment.path,
+        label: segment.label,
+        source: segment.source,
+      },
+    };
+  }
   return {
     type: "composer-context-reference",
     attrs: {
@@ -1204,6 +1215,7 @@ function readAtomSource(node: ProseMirrorNode): string {
   switch (node.type.name) {
     case "composer-mention":
     case "composer-model":
+    case "composer-wiki":
     case "composer-citation":
     case "composer-context-reference":
       return typeof attrs.source === "string" ? attrs.source : "";

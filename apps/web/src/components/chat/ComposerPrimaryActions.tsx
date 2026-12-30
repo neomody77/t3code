@@ -131,8 +131,24 @@ function useStopPhase(input: {
       return () => clearTimeout(timeout);
     }
     if (stopPhase === "landed") {
-      const timeout = setTimeout(() => setStopPhase(null), STOP_LANDED_CLICK_GUARD_MS);
-      return () => clearTimeout(timeout);
+      // A throttled timeout may lag behind the next interactive frame.
+      const deadline = performance.now() + STOP_LANDED_CLICK_GUARD_MS;
+      let frame: number;
+      const finish = () => {
+        cancelAnimationFrame(frame);
+        clearTimeout(timeout);
+        setStopPhase((phase) => (phase === "landed" ? null : phase));
+      };
+      const checkDeadline = () => {
+        if (performance.now() >= deadline) finish();
+        else frame = requestAnimationFrame(checkDeadline);
+      };
+      const timeout = setTimeout(finish, STOP_LANDED_CLICK_GUARD_MS);
+      frame = requestAnimationFrame(checkDeadline);
+      return () => {
+        clearTimeout(timeout);
+        cancelAnimationFrame(frame);
+      };
     }
   }, [stopPhase]);
   return [stopPhase, setStopPhase] as const;
@@ -266,6 +282,15 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const gt = useGT();
   const m = useMessages();
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
+  // A draft entered after Stop landed is a new intent, not a repeat Stop click.
+  // Keep guarding Resume and any draft already present when the action switched.
+  const [wasSendable, setWasSendable] = useState(hasSendableContent);
+  if (wasSendable !== hasSendableContent) {
+    setWasSendable(hasSendableContent);
+    if (stopPhase === "landed" && hasSendableContent && !pendingAction) {
+      setStopPhase(null);
+    }
+  }
   const pointerFocusProps = preserveComposerFocusOnPointerDown
     ? { onPointerDown: preventPointerFocus }
     : undefined;
@@ -337,10 +362,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           type="submit"
           className={cn(messageActionPillClassName, "h-8 sm:h-7", compact ? "px-3" : "px-4")}
           {...pointerFocusProps}
-          onClick={(event) => {
-            if (stopPhase === "landed") event.preventDefault();
-          }}
           disabled={
+            stopPhase === "landed" ||
             !canOperateThread ||
             isEnvironmentUnavailable ||
             isSendDisabled ||
@@ -448,14 +471,11 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       )}
       {...pointerFocusProps}
       onClick={(event) => {
-        if (stopPhase === "landed") {
-          event.preventDefault();
-          return;
-        }
         if (showResume) onResume?.();
         else onSubmitMessage?.(event);
       }}
       disabled={
+        stopPhase === "landed" ||
         isBusyOrHeld ||
         isSendDisabled ||
         isEnvironmentUnavailable ||

@@ -1,4 +1,5 @@
 import {
+  BotIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -34,9 +35,13 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  subagentsAvailable?: boolean | undefined;
+  subagentsOpen?: boolean | undefined;
+  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
+  onToggleSubagents?: (() => void) | undefined;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
@@ -54,9 +59,13 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  subagentsAvailable = false,
+  subagentsOpen = false,
+  subagentsStatus = null,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
+  onToggleSubagents,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
   const threadPanelToggle = (
@@ -116,6 +125,33 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
                 : gt("Toggle terminal drawer")
               : gt("Terminal drawer is unavailable")}
           </TooltipPopup>
+        </Tooltip>
+      ) : null}
+      {showRightPanelControl && subagentsAvailable && onToggleSubagents ? (
+        <Tooltip>
+          <TooltipTrigger render={<span className="flex shrink-0" />}>
+            <Toggle
+              className="relative shrink-0 [-webkit-app-region:no-drag]"
+              pressed={subagentsOpen}
+              onPressedChange={onToggleSubagents}
+              aria-label={gt("Toggle subagents panel")}
+              data-subagents-panel-toggle
+              variant="ghost"
+              size="sm"
+            >
+              <BotIcon className="size-4" />
+              {subagentsStatus ? (
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute top-1.5 right-1.5 size-1.5 rounded-full",
+                    subagentsStatus === "running" ? "bg-muted-foreground" : "bg-info",
+                  )}
+                />
+              ) : null}
+            </Toggle>
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">{gt("Subagents")}</TooltipPopup>
         </Tooltip>
       ) : null}
       {showRightPanelControl ? (

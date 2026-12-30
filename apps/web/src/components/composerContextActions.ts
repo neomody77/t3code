@@ -1,4 +1,5 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { WikiLink } from "@t3tools/shared/wikiLinks";
 import { createContext, type MouseEvent } from "react";
 
 export interface ComposerContextActions {
@@ -9,6 +10,7 @@ export interface ComposerContextActions {
   expandVideo: (fileId: string) => void;
   openFile: (fileId: string) => void;
   openMention: (path: string) => void;
+  openWiki?: (link: WikiLink) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
 }
 

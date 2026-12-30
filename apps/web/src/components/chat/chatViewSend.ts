@@ -122,6 +122,7 @@ export async function startFanoutThread(input: {
           ? {
               timeout: 0,
               data: {
+                copyThreadId: retainedThreadId,
                 secondaryActionProps: {
                   children: m(msg("Allow retry")),
                   onClick: () => {
@@ -153,7 +154,7 @@ export async function startFanoutThread(input: {
                 onClick: () => input.openThread(retainedThreadId),
               },
             }
-          : {}),
+          : { data: { copyThreadId: targetThreadId } }),
       }),
     );
     return false;

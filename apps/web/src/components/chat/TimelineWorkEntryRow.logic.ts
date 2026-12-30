@@ -208,6 +208,12 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
 export const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
 export const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
 
+export function sliceThoughtPreviewSource(text: string): string {
+  const limit = THOUGHT_PREVIEW_SOURCE_MAX_LENGTH;
+  const code = text.length > limit ? text.charCodeAt(limit - 1) : 0;
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit);
+}
+
 const thoughtPreviews = new Map<string, MarkdownExtensions>();
 
 /** Compact reasoning keeps formulas while flattening other Markdown into label text. */

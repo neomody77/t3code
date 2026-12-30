@@ -74,6 +74,12 @@ const schema = getSchemaByResolvedExtensions(
       model: { default: "" },
       source: { default: "" },
     }),
+    stubAtom("composer-wiki", {
+      space: { default: "global" },
+      path: { default: "" },
+      label: { default: "" },
+      source: { default: "" },
+    }),
     stubAtom("composer-citation", {
       citation: { default: null },
       source: { default: "" },
@@ -113,6 +119,15 @@ describe("editable math source", () => {
       ).toHaveLength(1);
     },
   );
+
+  it("keeps a wiki link as an atomic composer-wiki chip and round-trips its source", () => {
+    const source = "check [Peerlink 总结](t3-wiki://global/notes/peerlink.md) please";
+    const map = roundTrip(source);
+    expect(map.value).toBe(source);
+    expect(
+      map.runs.filter((run) => run.kind === "token" && run.nodeName === "composer-wiki"),
+    ).toHaveLength(1);
+  });
 
   it.each([
     "before $x + @README.md$ after",
@@ -198,6 +213,12 @@ const plainSchema = getSchemaByResolvedExtensions(
     stubAtom("composer-model", {
       instanceId: { default: "" },
       model: { default: "" },
+      source: { default: "" },
+    }),
+    stubAtom("composer-wiki", {
+      space: { default: "global" },
+      path: { default: "" },
+      label: { default: "" },
       source: { default: "" },
     }),
     stubAtom("composer-citation", {

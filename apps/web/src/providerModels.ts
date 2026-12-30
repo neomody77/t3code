@@ -43,11 +43,7 @@ export function keepsUnavailableModelOptions(
   provider: ProviderDriverKind,
   model: string | null | undefined,
 ): boolean {
-  return (
-    provider !== "antigravity" &&
-    !isRuntimeModelDefaultAlias(provider, model) &&
-    hasRuntimeModelCatalog(provider)
-  );
+  return !isRuntimeModelDefaultAlias(provider, model) && hasRuntimeModelCatalog(provider);
 }
 
 export function formatProviderDriverKindLabel(provider: ProviderDriverKind): string {

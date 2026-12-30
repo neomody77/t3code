@@ -87,16 +87,22 @@ it.each(["resume", "draft", "question"] as const)(
     );
     const action = { resume: "Resume thread", draft: "Submit message", question: "Submit" }[mode];
     expect(screen.getByRole("button", { name: "Stop generation" }).query()).toBeNull();
-    expect(target()).toBe(screen.getByRole("button", { name: action, exact: true }).element());
+    const replacement = screen
+      .getByRole("button", { name: action, exact: true })
+      .element() as HTMLButtonElement;
+    expect(replacement).toBeDisabled();
     await act(() => {
-      for (let i = 0; i < 20; i++) target()?.click();
+      for (let i = 0; i < 20; i++) replacement.click();
     });
     await act(() => vi.advanceTimersByTime(499));
-    await act(() => target()?.click());
+    expect(replacement).toBeDisabled();
+    await act(() => replacement.click());
     expect(props.onResume).not.toHaveBeenCalled();
     expect(props.onSubmitMessage).not.toHaveBeenCalled();
     expect(submit).not.toHaveBeenCalled();
     await act(() => vi.advanceTimersByTime(1));
+    expect(replacement).toBeEnabled();
+    expect(target()).toBe(replacement);
     await act(() => target()?.click());
     expect(
       { resume: props.onResume, draft: props.onSubmitMessage, question: submit }[mode],
@@ -105,6 +111,47 @@ it.each(["resume", "draft", "question"] as const)(
     expect(screen.getByRole("button", { name: "Stop generation" }).element()).toBeEnabled();
   },
 );
+
+it("releases Resume on the first frame past the deadline even if timers are delayed", async () => {
+  const props = setup();
+  await using screen = await render(<ComposerPrimaryActions {...props} />);
+  using _timers = fakeTimers();
+  await act(() =>
+    (
+      screen.getByRole("button", { name: "Stop generation" }).element() as HTMLButtonElement
+    ).click(),
+  );
+  await screen.rerender(
+    <ComposerPrimaryActions {...props} isRunning={false} canInterrupt={false} canResume />,
+  );
+  const resume = screen
+    .getByRole("button", { name: "Resume thread" })
+    .element() as HTMLButtonElement;
+  expect(resume).toBeDisabled();
+  using _clock = vi.spyOn(performance, "now").mockReturnValue(performance.now() + 750);
+  await act(() => vi.advanceTimersByTime(16));
+  expect(resume).toBeEnabled();
+  await act(() => resume.click());
+  expect(props.onResume).toHaveBeenCalledTimes(1);
+});
+
+it("accepts a new draft immediately after Stop without enabling accidental Resume", async () => {
+  const props = setup();
+  await using screen = await render(<ComposerPrimaryActions {...props} />);
+  using _timers = fakeTimers();
+  const click = (name: string) =>
+    act(() =>
+      (screen.getByRole("button", { name, exact: true }).element() as HTMLButtonElement).click(),
+    );
+  await click("Stop generation");
+  const stopped = { ...props, isRunning: false, canInterrupt: false, canResume: true };
+  await screen.rerender(<ComposerPrimaryActions {...stopped} />);
+  await click("Resume thread");
+  expect(props.onResume).not.toHaveBeenCalled();
+  await screen.rerender(<ComposerPrimaryActions {...stopped} hasSendableContent />);
+  await click("Submit message");
+  expect(props.onSubmitMessage).toHaveBeenCalledTimes(1);
+});
 
 it("allows retry after ten seconds and protects a late stop", async () => {
   const props = setup();

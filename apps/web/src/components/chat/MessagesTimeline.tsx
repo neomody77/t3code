@@ -55,6 +55,7 @@ import {
   type LegendListRef,
   type MaintainScrollAtEndOptions,
 } from "@legendapp/list/react";
+import { InlineSubagentDetails, type InlineSelection } from "./NativeSubagentDetails";
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
@@ -118,9 +119,11 @@ import {
 } from "./timelineRowContext";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
+  WorkDisclosure,
   WorkGroupSection,
   WorkingTimelineRow,
   ThinkingTimelineRow,
+  TurnSubagentsButton,
   LiveWorkEntryTimelineRow,
   WorkGroupToggleTimelineRow,
 } from "./TimelineWorkGroupRows";
@@ -280,6 +283,8 @@ interface MessagesTimelineProps {
   ) => void;
   renderHtmlRender?: TimelineRowSharedState["renderHtmlRender"];
   turnItemSource?: TimelineRowSharedState["turnItemSource"];
+  subagentRequests?: TimelineRowSharedState["subagentRequests"];
+  onOpenSubagents?: TimelineRowSharedState["onOpenSubagents"];
   /**
    * The thread this one is a subagent or side chat of; `open` is absent when it cannot be
    * opened from here.
@@ -399,6 +404,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenThread,
   renderHtmlRender,
   turnItemSource,
+  subagentRequests,
+  onOpenSubagents,
   parentThreadLink = null,
   workflowOpening = null,
   onForkFromRun,
@@ -769,6 +776,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,
+    subagentRequests,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
   const matchedApprovalRequestIds = new Set<string>();
@@ -1113,7 +1121,35 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .filter(isVisiblePendingApproval)
       .map((approval) => [approval.requestId, approval]),
   );
+  const [inlineDetails, setInlineDetails] = useState<{
+    environmentId: EnvironmentId;
+    identity: string;
+    route: string;
+    selection: InlineSelection;
+  } | null>(null);
+  const sameThread =
+    inlineDetails &&
+    inlineDetails.environmentId === activeThreadEnvironmentId &&
+    inlineDetails.identity === listIdentityKey &&
+    inlineDetails.route === routeThreadKey;
+  if (inlineDetails && !sameThread) setInlineDetails(null);
+  const detailsDialog = sameThread ? (
+    <InlineSubagentDetails
+      environmentId={inlineDetails.environmentId}
+      selection={inlineDetails.selection}
+      entries={timelineEntries}
+      canStopThread={canOperateThread}
+      onClose={() => setInlineDetails(null)}
+    />
+  ) : null;
   const sharedState: TimelineRowSharedState = {
+    openInlineDetails: (selection) =>
+      setInlineDetails({
+        environmentId: activeThreadEnvironmentId,
+        identity: listIdentityKey,
+        route: routeThreadKey,
+        selection,
+      }),
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,
@@ -1144,6 +1180,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onOpenThread,
     renderHtmlRender,
     turnItemSource,
+    subagentRequests,
+    onOpenSubagents,
     workflowOpening,
     onForkFromRun,
     onToggleTurnFold,
@@ -1442,6 +1480,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return (
         <>
           {activityAnnouncer}
+          {detailsDialog}
           <div className="h-full min-h-0" data-timeline-loading="true" />
         </>
       );
@@ -1449,6 +1488,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     return (
       <>
         {activityAnnouncer}
+        {detailsDialog}
         <div
           className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           style={{ paddingBottom: emptyPlaceholderInset }}
@@ -1464,6 +1504,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   return (
     <>
       {activityAnnouncer}
+      {detailsDialog}
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
           <TooltipScrollDismissArea
@@ -1892,24 +1933,17 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   return (
     <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
       <div className="relative flex items-center gap-1">
-        <button
-          type="button"
-          aria-expanded={row.expanded}
-          data-scroll-anchor-ignore
-          onClick={toggle}
-          aria-busy={loading}
-          className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        >
-          <span>
-            {row.label}
-            {error ? ` · ${error}` : ""}
-          </span>
-          {row.expanded ? (
-            <ChevronDownIcon className="size-3.5" />
-          ) : (
-            <ChevronRightIcon className="size-3.5" />
-          )}
-        </button>
+        <WorkDisclosure
+          expanded={row.expanded}
+          loading={loading}
+          onToggle={toggle}
+          agents={row.agents}
+          showActiveAgentsInLabel={ctx.onOpenSubagents === undefined}
+          label={error ? `${row.label} · ${error}` : row.label}
+        />
+        {row.agents && row.agents.total > 0 && ctx.onOpenSubagents ? (
+          <TurnSubagentsButton agents={row.agents} onOpen={ctx.onOpenSubagents} />
+        ) : null}
         <TimelineRowTimestamp
           createdAt={row.createdAt}
           timestampFormat={ctx.timestampFormat}

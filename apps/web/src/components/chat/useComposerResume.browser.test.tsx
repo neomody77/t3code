@@ -4,12 +4,14 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
+  calls: [] as unknown[],
   startedTurn: null as ReturnType<typeof deferred<unknown>> | null,
 }));
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
   useOrchestrationCommand: (() => async (value: { readonly input: unknown }) => {
+    state.calls.push(value.input);
     state.startedTurn?.resolve(value.input);
     return AsyncResult.success(undefined);
   }) as never,
@@ -29,6 +31,7 @@ function deferred<T>() {
 
 function setup() {
   const startedTurn = deferred<unknown>();
+  state.calls.length = 0;
   state.startedTurn = startedTurn;
   return { startedTurn };
 }
@@ -42,6 +45,7 @@ function composerShowing(selectedModelSelection: typeof threadAModel) {
 }
 
 function ResumeButton(props: {
+  readonly onSettled: () => void;
   readonly composerRef: ComposerHandleRef;
   readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
 }) {
@@ -51,7 +55,7 @@ function ResumeButton(props: {
     currentRouteThreadKeyRef: { current: "environment:test:thread:a" },
     activeThread: { id: threadA } as never,
     resumableRunId: RunId.make("run:interrupted"),
-    hasHeldQueuedRuns: false,
+    hasHeldQueuedRuns: true,
     canResume: true,
     isSendBusy: false,
     isRevertingCheckpoint: false,
@@ -66,7 +70,7 @@ function ResumeButton(props: {
     setThreadError: () => undefined,
   });
   return (
-    <button type="button" onClick={() => void onResume()}>
+    <button type="button" onClick={() => void onResume().then(props.onSettled)}>
       Resume
     </button>
   );
@@ -74,11 +78,16 @@ function ResumeButton(props: {
 
 it("continues on the resumed thread's model after the composer moves to another thread", async () => {
   const { startedTurn } = setup();
+  const settled = deferred<void>();
   const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
   // ChatView keeps one composer across thread routes, so its ref follows navigation.
   const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
   await using screen = await render(
-    <ResumeButton composerRef={composerRef} persistSettings={() => settingsPersisted.promise} />,
+    <ResumeButton
+      composerRef={composerRef}
+      persistSettings={() => settingsPersisted.promise}
+      onSettled={() => settled.resolve()}
+    />,
   );
 
   await screen.getByRole("button", { name: "Resume" }).click();
@@ -88,6 +97,9 @@ it("continues on the resumed thread's model after the composer moves to another 
   expect(await startedTurn.promise).toMatchObject({
     threadId: threadA,
     manualContinuationOfRunId: "run:interrupted",
+    resumeQueueOnCompletion: true,
     modelSelection: threadAModel,
   });
+  await settled.promise;
+  expect(state.calls).toHaveLength(1);
 });

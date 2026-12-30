@@ -1,3 +1,5 @@
+import { installSendLogWriter } from "@t3tools/client-runtime/operations/sendLog";
+import { appendSendLog } from "./sendLogStore";
 import React from "react";
 import ReactDOM from "react-dom/client";
 
@@ -11,10 +13,14 @@ import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+import { prepareTailcatReload } from "./rtc/tailcat";
+
+if (!isElectron && import.meta.env.VITE_RTC_ASSETS === "tailcat") prepareTailcatReload();
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
+installSendLogWriter(appendSendLog);
 const router = startAppServices();
 
 const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;

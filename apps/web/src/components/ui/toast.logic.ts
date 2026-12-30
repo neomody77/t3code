@@ -1,3 +1,4 @@
+import { formatThreadErrorCopy } from "@t3tools/client-runtime/errors";
 import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 
 /** Base UI updates omit undefined; clear actions with defined actionProps and empty children, treated as
@@ -112,4 +113,18 @@ export function shouldRenderThreadScopedToast(
   }
 
   return activeThreadRef?.threadId === toastThreadId;
+}
+
+export function toastErrorCopyText(
+  description: string,
+  data?: {
+    readonly copyThreadId?: string | null;
+    readonly threadRef?: ScopedThreadRef | null;
+    readonly threadId?: ThreadId | null;
+  },
+) {
+  return formatThreadErrorCopy(
+    description,
+    data?.copyThreadId ?? data?.threadRef?.threadId ?? data?.threadId,
+  );
 }

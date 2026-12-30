@@ -10,6 +10,26 @@ import { TestClock } from "effect/testing";
 
 import * as ConnectionStorage from "./storage";
 
+describe("IndexedDB queued promotions", () => {
+  it.effect("survives a new runtime, isolates environments, and clears with its host", () =>
+    Effect.gen(function* () {
+      const open = Layer.build(Layer.fresh(ConnectionStorage.layer)).pipe(
+        Effect.map((context) => Context.get(context, Persistence.EnvironmentCacheStore)),
+      );
+      const first = yield* open;
+      const env = EnvironmentId.make("queue-first");
+      yield* first.queuedPromotions!.save(env, "identity");
+      const second = yield* open;
+      expect(yield* second.queuedPromotions!.load(env)).toEqual(Option.some("identity"));
+      expect(yield* second.queuedPromotions!.load(EnvironmentId.make("queue-second"))).toEqual(
+        Option.none(),
+      );
+      yield* second.clear(env);
+      expect(yield* first.queuedPromotions!.load(env)).toEqual(Option.none());
+    }),
+  );
+});
+
 describe("IndexedDB query cache", () => {
   it.effect("round trips per environment and clears with the environment", () =>
     Effect.gen(function* () {

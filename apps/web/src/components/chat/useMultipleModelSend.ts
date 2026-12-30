@@ -273,6 +273,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         const recoveryToastId = toastManager.add(
           stackedThreadToast({
             type: "error",
+            data: { copyThreadId: threadId },
             title: m(msg("A background prompt could not be sent")),
             description: m(
               msg(

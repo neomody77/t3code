@@ -1182,48 +1182,39 @@ describe("standalone Mermaid previews", () => {
   });
 });
 
-it("reloads a workspace Word file after a preview remount", async () => {
-  const { default: JSZip } = await import("jszip");
-  let heading = "Original outlook";
-  using _fetch = stubGlobal(
-    "fetch",
-    vi.fn(async () => {
-      const archive = new JSZip().file(
-        "word/document.xml",
-        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${heading}</w:t></w:r></w:p></w:body></w:document>`,
+it.each(["docx", "xlsx", "pptx"])(
+  "saves a chat %s attachment without fetching a preview",
+  async (extension) => {
+    const name = `report.${extension}`;
+    refresh.mockReset().mockResolvedValueOnce("/inline").mockResolvedValueOnce("/download");
+    const asset = {
+      environmentId: EnvironmentId.make("test-environment"),
+      attachmentId: "document",
+    };
+    const realFetch = globalThis.fetch;
+    const fetchFile = vi.fn(async (_url: string) => new Response("document"));
+    using _fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) =>
+        input === "/inline" || input === "/download" ? fetchFile(input) : realFetch(input, init),
       );
-      return new Response(await archive.generateAsync({ type: "arraybuffer" }));
-    }),
-  );
-  refresh.mockReset().mockResolvedValue("https://example.com/workspace.docx");
-  const asset = { environmentId: EnvironmentId.make("test-environment"), attachmentId: "word" };
-  await using screen = await render(
-    <AttachmentFilePreview
-      key="original"
-      name="outlook.docx"
-      mimeType="application/octet-stream"
-      sizeBytes={0}
-      asset={asset}
-    />,
-  );
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("Original outlook"), {
-    timeout: 10_000,
-  });
-  heading = "Revised outlook";
-  await screen.rerender(
-    <AttachmentFilePreview
-      key="refreshed"
-      name="outlook.docx"
-      mimeType="application/octet-stream"
-      sizeBytes={0}
-      asset={asset}
-    />,
-  );
-  await vi.waitFor(() => expect(screen.container.textContent).toContain("Revised outlook"), {
-    timeout: 10_000,
-  });
-  expect(screen.container.textContent).not.toContain("Original outlook");
-});
+    using click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await using screen = await render(
+      <AttachmentFilePreview
+        name={name}
+        mimeType="application/octet-stream"
+        sizeBytes={0}
+        asset={asset}
+      />,
+    );
+    await expect.element(screen.getByText("No preview for this file")).toBeInTheDocument();
+    expect(fetchFile).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Save file" }));
+    await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(fetchFile).toHaveBeenCalledWith("/download");
+    expect(click.mock.contexts[0]).toHaveProperty("download", name);
+  },
+);
 
 it("clears an Office metadata error when the same URL becomes previewable", async () => {
   const src = "data:application/octet-stream,invalid-office-file";
@@ -1236,11 +1227,11 @@ it("clears an Office metadata error when the same URL becomes previewable", asyn
     vi.fn(() => body.then((text) => new Response(text))),
   );
   await using screen = await render(
-    <OfficeFilePreview src={src} name="report.docx" kind="docx" sizeBytes={51 * 1024 * 1024} />,
+    <OfficeFilePreview src={src} name="report.odt" kind="odt" sizeBytes={51 * 1024 * 1024} />,
   );
   await vi.waitFor(() => expect(screen.container.textContent).toContain("under 50 MB"));
   await screen.rerender(
-    <OfficeFilePreview src={src} name="report.docx" kind="docx" sizeBytes={100} />,
+    <OfficeFilePreview src={src} name="report.odt" kind="odt" sizeBytes={100} />,
   );
   await vi.waitFor(() =>
     expect(screen.container.querySelector('[aria-label="Loading file"]')).not.toBeNull(),

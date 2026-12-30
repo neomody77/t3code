@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type {
   EnvironmentId,
@@ -63,9 +64,10 @@ export function useWorktreeSetup(input: {
   const target = started ? startedSetup : routeThreadRef;
   const runPreparing = activityRun?.status === "preparing";
   const snapshotQuery = useEnvironmentQuery(
-    started ||
-      (activeThread?.id === routeThreadRef.threadId &&
-        (localPreparing || runPreparing || activeThread.worktreePath !== null))
+    builtinGitEnabled &&
+      (started ||
+        (activeThread?.id === routeThreadRef.threadId &&
+          (localPreparing || runPreparing || activeThread.worktreePath !== null)))
       ? vcsEnvironment.worktreeSetup({
           environmentId: target.environmentId,
           input: { threadId: target.threadId },
@@ -158,9 +160,9 @@ export function useWorktreeSetup(input: {
     : null;
 
   return {
-    worktreeSetup,
-    isPreparingWorktree,
-    blocksSend,
+    worktreeSetup: builtinGitEnabled ? worktreeSetup : null,
+    isPreparingWorktree: builtinGitEnabled && isPreparingWorktree,
+    blocksSend: builtinGitEnabled && blocksSend,
     retryableRunIds: retryableRunIds.ids,
     begin,
     cancel,

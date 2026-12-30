@@ -9,8 +9,8 @@ import {
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import { T, useGT } from "gt-react";
-import { Trash2Icon, XIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowLeftIcon, ArrowUpRightIcon, Trash2Icon, XIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
@@ -40,11 +40,66 @@ import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { closeThreadFindIn } from "./threadFindStore";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export function SubagentPaneHeader(props: {
+  readonly title: string;
+  readonly leading?: ReactNode;
+  readonly trailing?: ReactNode;
+  readonly onBackToSubagents?: (() => void) | undefined;
+  readonly onOpenInMainView?: (() => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2">
+      {props.onBackToSubagents ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost-muted"
+              size="icon-xs"
+              aria-label={gt("Back to subagents")}
+              onClick={props.onBackToSubagents}
+            >
+              <ArrowLeftIcon />
+            </Button>
+          }
+          label={gt("Back to subagents")}
+          side="bottom"
+        />
+      ) : null}
+      {props.leading}
+      <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{props.title}</h2>
+      {props.trailing}
+      {props.onOpenInMainView ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost-muted"
+              size="icon-xs"
+              aria-label={gt("Open in main view")}
+              onClick={props.onOpenInMainView}
+            >
+              <ArrowUpRightIcon />
+            </Button>
+          }
+          label={gt("Open in main view")}
+          side="bottom"
+        />
+      ) : null}
+      {props.onClose ? (
+        <Button variant="ghost-muted" size="icon-xs" aria-label={gt("Close")} onClick={props.onClose}>
+          <XIcon />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * A side chat or a subagent as a tab: the thread's own chat, which decides its bottom, the
- * composer or the read-only bar, as it does on the main screen. The tab names it and closes it,
- * so only a side chat, which has actions of its own, gets a header.
+ * composer or the read-only bar, as it does on the main screen.
  */
 export default function SideThreadPane(props: {
   /** The thread whose panel shows the tab. */
@@ -52,6 +107,8 @@ export default function SideThreadPane(props: {
   readonly surface: ThreadSurface;
   readonly parentPanel: SideChatParentPanel;
   readonly onClose: () => void;
+  readonly onBackToSubagents?: (() => void) | undefined;
+  readonly onOpenInMainView?: (() => void) | undefined;
 }) {
   const { parentRef, surface } = props;
   const { threadId } = surface;
@@ -136,6 +193,7 @@ export default function SideThreadPane(props: {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
+        data: { copyThreadId: threadId },
         title: gt("Could not delete the side chat"),
         ...(error instanceof Error ? { description: error.message } : {}),
       });
@@ -197,6 +255,13 @@ export default function SideThreadPane(props: {
             <XIcon />
           </Button>
         </div>
+      ) : props.onBackToSubagents || props.onOpenInMainView ? (
+        <SubagentPaneHeader
+          title={formatSubagentDisplayTitle(thread?.title ?? gt("Subagent"))}
+          onBackToSubagents={props.onBackToSubagents}
+          onOpenInMainView={props.onOpenInMainView}
+          onClose={props.onClose}
+        />
       ) : null}
       {renderState === "missing" ? (
         <p className="p-3 text-xs text-muted-foreground">

@@ -32,9 +32,13 @@ export async function copyThreadReference(target: ThreadReferenceCopyTarget): Pr
     );
   } catch (error) {
     console.error(error);
+    const record = target.fragment?.records[0];
     toastManager.add(
       stackedThreadToast({
         type: "error",
+        data: {
+          copyThreadId: record?.kind === "thread" && "threadId" in record ? record.threadId : null,
+        },
         title: target.failureTitle,
         description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
       }),

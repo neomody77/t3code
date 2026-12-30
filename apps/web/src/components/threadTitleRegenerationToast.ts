@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { ThreadTitleRegenerationOutcome } from "@t3tools/contracts";
+import type { ThreadId, ThreadTitleRegenerationOutcome } from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -27,10 +27,12 @@ function isKept(result: TitleRegenerationResult): boolean {
   return result._tag === "Success" && result.value?.status === "unchanged";
 }
 
-export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationResult>) {
-  const failures = results.flatMap((result) => {
+export function titleRegenerationToast(
+  results: ReadonlyArray<{ threadId: ThreadId; result: TitleRegenerationResult }>,
+) {
+  const failures = results.flatMap(({ result, threadId }) => {
     const message = failureMessage(result);
-    return message === null ? [] : [message];
+    return message === null ? [] : [{ message, threadId }];
   });
   if (failures.length > 0) {
     return stackedThreadToast({
@@ -47,10 +49,11 @@ export function titleRegenerationToast(results: ReadonlyArray<TitleRegenerationR
                 },
               ),
             ),
-      description: failures[0],
+      description: failures[0]!.message,
+      data: { copyThreadId: failures[0]!.threadId },
     });
   }
-  const kept = results.filter(isKept).length;
+  const kept = results.filter(({ result }) => isKept(result)).length;
   if (kept === 0) return null;
   if (results.length === 1) {
     return stackedThreadToast({

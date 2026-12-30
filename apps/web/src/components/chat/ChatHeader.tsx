@@ -56,6 +56,7 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
+  hasSubagentsControl?: boolean | undefined;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
   onFindInThread?: ((threadRef: ScopedThreadRef) => void) | undefined;
@@ -81,6 +82,7 @@ export const ChatHeader = memo(function ChatHeader({
   parentThreadLink,
   onOpenThread,
   rightPanelOpen,
+  hasSubagentsControl = false,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -194,6 +196,7 @@ export const ChatHeader = memo(function ChatHeader({
         const error = squashAtomCommandFailure(result);
         toastManager.add({
           type: "error",
+          data: { copyThreadId: activeThreadId },
           title: gt("Failed to rename thread"),
           description: error instanceof Error ? error.message : gt("An error occurred."),
         });
@@ -255,7 +258,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-24",
+        rightPanelOpen ? "pr-10" : hasSubagentsControl ? "pr-32" : "pr-24",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
