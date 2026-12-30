@@ -61,6 +61,8 @@ describe("copyTextWithHaptic", () => {
     mocks.setStringAsync.mockRejectedValueOnce(new Error("native clipboard failure"));
 
     await expect(tryCopyTextWithHaptic("thread-123")).resolves.toBe(false);
+    mocks.setStringAsync.mockResolvedValueOnce(false);
+    await expect(tryCopyTextWithHaptic("thread-123")).resolves.toBe(false);
   });
 
   it("reports structured failures without including clipboard contents", async () => {

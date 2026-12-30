@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT } from "gt-react-native";
 import { ListRow } from "../../components/ui/ListRow";
@@ -49,8 +50,7 @@ export function ConnectionsNewRouteScreen({
   route,
 }: StaticScreenProps<ConnectionsNewRouteParams | undefined>) {
   const params = route.params ?? {};
-  // Dev-only prefill prevents production links from supplying an attacker-chosen host and token.
-  const routePairingUrl = __DEV__ ? (params.pairingUrl?.trim() ?? "") : "";
+  const routePairingUrl = typeof params.pairingUrl === "string" ? params.pairingUrl.trim() : "";
   const known = useAtomValue(linkedEnvironmentPrefillAtom);
   const linked = known !== null && known.environmentId === params.linked ? known : null;
   // A new prefill link replaces whatever the form held.
@@ -130,7 +130,7 @@ function PairingForm({
       return;
     }
     if (permission.canAskAgain) return;
-    Dialog.alert(
+    Dialog.error(
       gt("Camera access needed"),
       gt("Camera access was denied for this app. Open Settings to enable it."),
       [
@@ -157,7 +157,7 @@ function PairingForm({
       setScannerLocked(false);
     } catch (error) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      Dialog.alert(
+      Dialog.error(
         gt("Invalid QR code"),
         error instanceof Error
           ? (errorDisplayMessage(error, m) ?? error.message)
@@ -267,7 +267,8 @@ function PairingForm({
                 }}
               />
             </View>
-            <Text
+            <ErrorText
+              enabled={!!pairingConnectionError}
               accessibilityLiveRegion="polite"
               className={cn(
                 "px-4 text-sm leading-normal",
@@ -281,9 +282,9 @@ function PairingForm({
                       { environment: linked.label },
                     )
                   : gt(
-                      "For machines on your local network or tailnet. The machine keeps its own provider credentials.",
+                      "Scan or paste a Tailcat pairing link to connect from anywhere. No T3 account or system Tailscale app is needed. Local network addresses also work.",
                     ))}
-            </Text>
+            </ErrorText>
           </View>
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}

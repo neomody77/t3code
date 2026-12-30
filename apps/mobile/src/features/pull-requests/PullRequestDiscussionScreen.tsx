@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   parsePullRequestAnchor,
@@ -292,9 +293,9 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
               />
             ) : null}
             {error || activity.error ? (
-              <Text selectable className="py-4 text-sm text-danger-foreground">
+              <ErrorText selectable className="py-4 text-sm text-danger-foreground">
                 {error ?? activity.error}
-              </Text>
+              </ErrorText>
             ) : null}
             {notice ? <Text className="py-4 text-sm text-foreground-muted">{notice}</Text> : null}
           </ScrollView>

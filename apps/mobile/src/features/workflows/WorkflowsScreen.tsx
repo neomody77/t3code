@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   defaultWorkflowListTab,
   groupWorkflowRuns,
@@ -219,12 +220,12 @@ export function WorkflowsScreen() {
       {sections.flatMap(({ environment, snapshot, error }) =>
         snapshot === null && error !== null
           ? [
-              <Text
+              <ErrorText
                 key={`error:${environment.environmentId}`}
                 className="px-5 py-3 text-sm text-danger-foreground"
               >
                 {environments.length > 1 ? `${environment.label}: ${error}` : error}
-              </Text>,
+              </ErrorText>,
             ]
           : [],
       )}

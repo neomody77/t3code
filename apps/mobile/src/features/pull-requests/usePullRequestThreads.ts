@@ -187,7 +187,7 @@ export function usePullRequestThreads(
     setBusy(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.error(
         gt("Couldn't open a thread"),
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)

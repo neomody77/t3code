@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -241,9 +242,9 @@ function FilesFooter({ files }: { readonly files: ChangedFiles }) {
         />
       ) : null}
       {viewed.error ? (
-        <Text textRole="label" className="py-2 text-danger-foreground">
+        <ErrorText textRole="label" className="py-2 text-danger-foreground">
           {viewed.error}
-        </Text>
+        </ErrorText>
       ) : null}
       {parsed.kind === "files" && parsed.notice ? (
         <Text textRole="label" className="py-4 text-foreground-muted">

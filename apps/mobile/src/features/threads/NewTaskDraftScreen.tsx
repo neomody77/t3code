@@ -231,7 +231,7 @@ export function NewTaskDraftScreen(props: {
     const result = await action();
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
-      Dialog.alert(title, errorDisplayMessage(error, m) ?? gt("An error occurred."));
+      Dialog.error(title, errorDisplayMessage(error, m) ?? gt("An error occurred."));
     }
   };
   const deleteProject = useAtomCommand(projectEnvironment.delete, { reportFailure: false });
@@ -244,7 +244,7 @@ export function NewTaskDraftScreen(props: {
     });
     if (AsyncResult.isFailure(result)) {
       const error = Cause.squash(result.cause);
-      Dialog.alert(
+      Dialog.error(
         gt("Failed to remove project"),
         errorDisplayMessage(error, m) ?? gt("An error occurred."),
       );
@@ -635,12 +635,12 @@ export function NewTaskDraftScreen(props: {
         modelSelection,
         selectedProject.id,
       );
-      Dialog.alert(title, detail);
+      Dialog.error(title, detail);
       return null;
     }
     // Recovery may retain over-cap attachments; block send before uploading a turn the server would reject.
     if (draft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      Dialog.alert(
+      Dialog.error(
         gt("Too many attachments"),
         gt("Remove attachments until there are at most {max}.", {
           max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -651,7 +651,7 @@ export function NewTaskDraftScreen(props: {
 
     const contextBlockReason = composerContextSendBlockReason(draft.context);
     if (contextBlockReason) {
-      Dialog.alert(gt("Too much context"), contextBlockReason);
+      Dialog.error(gt("Too much context"), contextBlockReason);
       return null;
     }
     const strandedThread = threadContextsOutsideEnvironment({
@@ -664,7 +664,7 @@ export function NewTaskDraftScreen(props: {
       const owner = flow.environments.find(
         (environment) => environment.environmentId === strandedThread.environmentId,
       )?.environmentLabel;
-      Dialog.alert(
+      Dialog.error(
         gt("Attached thread unavailable"),
         owner === undefined
           ? gt(
@@ -691,7 +691,7 @@ export function NewTaskDraftScreen(props: {
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
       const error = squashAtomCommandFailure(queued);
-      Dialog.alert(
+      Dialog.error(
         gt("Could not queue task"),
         errorDisplayMessage(error, m) ?? gt("The task could not be saved to the outbox."),
       );

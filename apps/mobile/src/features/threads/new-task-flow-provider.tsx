@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
@@ -68,6 +69,7 @@ import {
 } from "../../state/use-model-option-memory";
 import { useBranches, usePaginatedBranches } from "../../state/queries";
 import { vcsEnvironment } from "../../state/vcs";
+import { legacyTaskTargetError } from "../../state/thread-outbox-model";
 import { type QueuedThreadMessage } from "../../state/thread-outbox";
 import {
   setPendingConnectionError,
@@ -381,7 +383,10 @@ export function NewTaskFlowProvider(
   const prompt = selectedProjectDraft.text;
   const attachments = selectedProjectDraft.attachments;
   const projectGitStatus = useEnvironmentQuery(
-    props.active !== false && selectedProject !== null && selectedProject.workspaceRoot !== ""
+    builtinGitEnabled &&
+      props.active !== false &&
+      selectedProject !== null &&
+      selectedProject.workspaceRoot !== ""
       ? vcsEnvironment.status({
           environmentId: selectedProject.environmentId,
           input: { cwd: selectedProject.workspaceRoot },
@@ -392,18 +397,18 @@ export function NewTaskFlowProvider(
   // The unfiltered ref list also provides repository capability while offline.
   const projectBranches = useBranches({
     environmentId: selectedProject?.environmentId ?? null,
-    cwd: selectedProject?.workspaceRoot || null,
+    cwd: builtinGitEnabled ? selectedProject?.workspaceRoot || null : null,
   });
   const knownIsGitRepo = projectGitStatus.data?.isRepo ?? projectBranches.data?.isRepo ?? null;
-  const isGitRepo = knownIsGitRepo ?? true;
+  const isGitRepo = builtinGitEnabled && (knownIsGitRepo ?? true);
   const { choices: worktreeRepositoryChoices, tracksGitRepositories } =
-    useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
+    useWorktreeRepositoryChoices(null);
   const projectSettings = projectDefaults.projectSettings;
-  const canChooseWorkspace = !isScratchDraft;
-  const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
+  const canChooseWorkspace = false;
+  const defaultWorkspaceMode: WorkspaceMode = "local";
   const branchState = usePaginatedBranches({
     environmentId: selectedProject?.environmentId ?? null,
-    cwd: selectedProject?.workspaceRoot || null,
+    cwd: builtinGitEnabled ? selectedProject?.workspaceRoot || null : null,
   });
   const branchesLoading = branchState.isPending && branchState.data === null;
   const allBranchRefs = branchState.refs;
@@ -424,14 +429,11 @@ export function NewTaskFlowProvider(
       projectCwd: selectedProject?.workspaceRoot ?? null,
     });
   const workspaceSelection = resolveWorkspaceSelection(selectedProjectDraft.workspaceSelection);
-  const workspaceMode = workspaceSelection.mode;
-  const selectedBranchName = workspaceSelection.branch;
-  const selectedWorktreePath = workspaceSelection.worktreePath;
+  const workspaceMode = "local" as const;
+  const selectedBranchName = null;
+  const selectedWorktreePath = selectedProjectDraft.workspaceSelection?.worktreePath ?? null;
   // A new worktree does not exist yet, so the project root stands in for it.
-  const workspaceCwd =
-    (workspaceMode === "worktree"
-      ? selectedProject?.workspaceRoot
-      : (selectedWorktreePath ?? selectedProject?.workspaceRoot)) || null;
+  const workspaceCwd = (selectedWorktreePath ?? selectedProject?.workspaceRoot) || null;
   const selectedEnvironmentServerConfig = serverConfigForCwd(
     projectDefaults.serverConfig,
     workspaceCwd,
@@ -667,7 +669,7 @@ export function NewTaskFlowProvider(
     }
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.error(
         m(msg("Could not switch machine")),
         errorDisplayMessage(error, m) ??
           (triage?._tag === "Failure"
@@ -791,6 +793,12 @@ export function NewTaskFlowProvider(
       return null;
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
+    // Inspect the persisted selection before local workspace normalization drops its source.
+    const targetError = legacyTaskTargetError(draft.workspaceSelection);
+    if (targetError !== null) {
+      Dialog.error(m(msg("Could not queue task")), targetError);
+      return null;
+    }
     const text = draft.text.trim();
     const draftModelSelection =
       resolveSelectableModelSelection(
@@ -812,7 +820,7 @@ export function NewTaskFlowProvider(
       return null;
     }
     const workspaceSelection = resolveWorkspaceSelection(draft.workspaceSelection);
-    const mode = workspaceSelection.mode;
+    const mode = "local" as const;
     return {
       environmentId: selectedProject.environmentId,
       threadId: ThreadId.make(metadata.threadId),
@@ -833,20 +841,17 @@ export function NewTaskFlowProvider(
         projectTitle: selectedProject.title,
         projectCwd: selectedProject.workspaceRoot,
         workspaceMode: mode,
-        ...(mode === "worktree" && workspaceSelection?.pullRequestReference
-          ? { pullRequestReference: workspaceSelection.pullRequestReference }
-          : {}),
         // Queued local tasks use drain-time checkout; snapshot branches only for immediate sends or explicit choices.
         branch: resolveProjectThreadCreationBranch({
           workspaceMode: mode,
           selectedBranch: workspaceSelection?.branch ?? null,
           currentCheckoutBranch: options?.currentCheckoutBranch ?? null,
         }),
-        worktreePath: mode === "worktree" ? null : (workspaceSelection?.worktreePath ?? null),
+        worktreePath: draft.workspaceSelection?.worktreePath ?? null,
         ...((workspaceSelection?.startFromOrigin ?? startFromOrigin)
           ? { startFromOrigin: true }
           : {}),
-        ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(builtinGitEnabled ? worktreeCreation(workspaceSelection.repositories) : {}),
       },
       createdAt: metadata.createdAt,
     };

@@ -10,9 +10,17 @@
 
 This app has three variants:
 
-- `development`: Expo dev client, installable side-by-side as `T3 Code Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `T3 Code Preview`
-- `production`: store/release build as `T3 Code`
+- `development`: Expo dev client, installable side-by-side as `t3lite Dev`
+- `preview`: persistent internal preview build, installable side-by-side as `t3lite Preview`
+- `production`: release build as `t3lite`
+
+The app IDs are `cc.shdev.t3lite.dev`, `cc.shdev.t3lite.preview`, and `cc.shdev.t3lite`,
+with schemes `t3lite-dev`, `t3lite-preview`, and `t3lite`. Rebuild the native app after
+changing identity. These apps coexist with the original app and use independent app data,
+Keychain, and extension groups. The first launch requires pairing again; existing credentials
+are not migrated. New pairing links use `t3lite://`; scanned legacy `t3code://` links remain
+supported inside the app. This fork does not register official T3 domains as universal or
+verified App Links.
 
 Run commands from `apps/mobile`.
 
@@ -34,7 +42,7 @@ vp run dev:client
 The device argument can be omitted when exactly one device is booted or connected. The helper
 compares this checkout's Expo fingerprint and the installed binary with its last install record,
 and reuses a matching client. Otherwise it installs the build for that fingerprint from
-`~/.cache/t3code/native-clients/artifacts`, then the shared task cache, and builds only when
+`~/.cache/t3lite/native-clients/artifacts`, then the shared task cache, and builds only when
 neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith runners with warm
 Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
 `pingdotgg/t3code` and HEAD is pushed; the helper waits for the client in the shared cache.
@@ -128,11 +136,13 @@ node ../../scripts/mobile-native-static-check.ts
 
 The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin. Missing native tools are reported as warnings and skipped locally. CI installs the default toolset from `apps/mobile/Brewfile` before running the native checks.
 
-## EAS Builds
+## Self-hosted updates
 
-Preview and production variants use Expo fingerprinting so OTA updates only reach binaries with matching native dependencies, config plugins, and patches. CI uses the `preview:dev` profile to reuse a compatible native build when possible.
+Updates stay disabled unless `T3LITE_UPDATE_URL` explicitly selects your own HTTPS feed. Enabled builds always use the native fingerprint, including Release builds with the development identity; `MOBILE_VERSION_POLICY` cannot weaken OTA compatibility. No official EAS project is bound to this fork. See [the local export and static Caddy runbook](../../docs/operations/06_t3lite-mobile-updates.md) for Release shell setup, asset publication and native acceptance checks.
 
-The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
+## Upstream EAS build tooling
+
+The commands below are retained upstream tooling. They require your own account/project configuration; they do not enable this fork's self-hosted update feed. Without a self-hosted feed, the development variant can still use `appVersion` to avoid fingerprinting Metro manifests; preview and production use fingerprinting. An existing debug development client can load Metro bundles but cannot demonstrate native OTA updates.
 
 For preview or production EAS environments, set `T3CODE_CLERK_PUBLISHABLE_KEY`,
 `T3CODE_CLERK_JWT_TEMPLATE`, and `T3CODE_RELAY_URL`

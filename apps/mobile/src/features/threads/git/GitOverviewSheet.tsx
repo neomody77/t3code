@@ -212,7 +212,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       return;
     }
     if (!(await openPullRequest(prUrl))) {
-      Dialog.alert(
+      Dialog.threadError(
+        threadId,
         gt(
           "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
           { term },

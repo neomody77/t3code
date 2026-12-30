@@ -247,7 +247,7 @@ function reportRefreshFailure(cause: unknown) {
   );
   const error =
     cause instanceof Error ? cause : new Error(m(msg("Could not import shared content.")));
-  Dialog.alert(m(msg("Could not import shared content")), error.message, [
+  Dialog.error(m(msg("Could not import shared content")), error.message, [
     { text: m(msg("Dismiss")), style: "cancel" },
     { text: m(msg("Retry")), onPress: () => void refreshIncomingShares() },
   ]);
@@ -330,10 +330,10 @@ export const incomingShareImports = makeIncomingShareImports({
     }),
   releaseUnusedAttachments: scheduleUnusedComposerAttachmentCleanup,
   onWarnings: (warnings) => {
-    Dialog.alert(m(msg("Some shared content was skipped")), warnings.join("\n"));
+    Dialog.error(m(msg("Some shared content was skipped")), warnings.join("\n"));
   },
   onImportFailure: (target, error) => {
-    Dialog.alert(
+    Dialog.error(
       m(msg("Could not import shared content")),
       error instanceof Error
         ? (errorDisplayMessage(error, m) ?? error.message)
@@ -350,7 +350,7 @@ export const incomingShareImports = makeIncomingShareImports({
     );
   },
   onCancelFailure: (target, error) => {
-    Dialog.alert(
+    Dialog.error(
       m(msg("Could not cancel import")),
       error instanceof Error
         ? (errorDisplayMessage(error, m) ?? error.message)

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import { useAtomRefresh } from "@effect/atom-react";
@@ -6,7 +7,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, View } from "react-native";
@@ -271,14 +272,14 @@ export function PullRequestReviewSheet({
         </View>
       ) : null}
       {reviewing && stale ? (
-        <Text className="text-sm text-danger-foreground">
-          <T>
-            The branch changed since you wrote a comment. Choose its current line before submitting.
-          </T>
-        </Text>
+        <ErrorText className="text-sm text-danger-foreground">
+          {gt(
+            "The branch changed since you wrote a comment. Choose its current line before submitting.",
+          )}
+        </ErrorText>
       ) : null}
       {reviewing && !canSubmitComments ? (
-        <Text className="text-sm text-danger-foreground">
+        <ErrorText className="text-sm text-danger-foreground">
           {gt(
             "You can no longer submit line comments on this {term, select, mr {merge request} cr {change request} other {pull request}}. Your drafts are kept here.",
             {
@@ -287,12 +288,12 @@ export function PullRequestReviewSheet({
               ),
             },
           )}
-        </Text>
+        </ErrorText>
       ) : null}
       {submission.error || result.error || store.error ? (
-        <Text selectable className="text-sm text-danger-foreground">
+        <ErrorText selectable className="text-sm text-danger-foreground">
           {submission.error ?? result.error ?? store.error}
-        </Text>
+        </ErrorText>
       ) : null}
     </SheetContent>
   );

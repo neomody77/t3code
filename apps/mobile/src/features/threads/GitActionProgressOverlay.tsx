@@ -39,6 +39,7 @@ export function GitActionProgressOverlay(props: {
     >
       <Toast
         singleLine
+        threadId={progress.threadId ?? null}
         message={progress.label ?? gt("Source control")}
         description={progress.description ?? undefined}
         tone={

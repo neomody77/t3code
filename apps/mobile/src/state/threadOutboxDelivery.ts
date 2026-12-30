@@ -1,5 +1,4 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { changeRequestTermKind } from "../lib/changeRequestTerm";
+import { recordOutboxEvent } from "./outbox-send-log";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
@@ -11,7 +10,11 @@ import {
   type AtomCommandResult,
   reportAtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import {
+  threadFamilyRead,
+  threadHasCaughtUpTo,
+  type ThreadFamilyRead,
+} from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -30,6 +33,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Latch from "effect/Latch";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
@@ -60,7 +64,6 @@ import {
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { uploadComposerAttachmentShared } from "./composer-attachment-uploads";
-import { gitEnvironment } from "./git";
 import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
 import {
   confirmThreadOutboxMessageQueued,
@@ -71,6 +74,7 @@ import {
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
+  legacyTaskTargetError,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
@@ -82,7 +86,12 @@ import {
   type ThreadOutboxCommandStage,
   type ThreadOutboxFailureAction,
 } from "./thread-outbox-model";
-import { environmentThreadShells, threadEnvironment, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+  threadFamilies,
+} from "./threads";
 import {
   appendComposerDraftAttachments,
   composerDraftsAtom,
@@ -478,7 +487,10 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
         return "deferred" as const;
       }
       const revision = threadOutboxRevision(queuedMessage.messageId);
-      if (queuedMessage.restoreToDraft === false) {
+      if (
+        queuedMessage.restoreToDraft === false &&
+        legacyTaskTargetError(queuedMessage.creation) === null
+      ) {
         const removed = yield* storage("remove-unsendable", queuedMessage.messageId, () =>
           removeThreadOutboxMessage(queuedMessage, revision, () => !editing()),
         );
@@ -677,11 +689,40 @@ const deliveryInputsAtom = Atom.make((get) => {
       operableEnvironments.add(environmentId);
     }
   }
+  const queuedMessagesByThreadKey = get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+  const threads = get(environmentThreadShells.threadShellsAtom);
+  const reconciled = new Map<MessageId, boolean>();
+  for (const [head] of Object.values(queuedMessagesByThreadKey)) {
+    if (!head?.deliveryUncertain || !operableEnvironments.has(head.environmentId)) continue;
+    if (get(dispatchingQueuedMessageIdsAtom)[head.messageId]) continue;
+    if (head.creation && !findThread(threads, head)) {
+      reconciled.set(head.messageId, false);
+      continue;
+    }
+    const detail = get(
+      environmentThreadDetails.stateAtom({
+        environmentId: head.environmentId,
+        threadId: head.threadId,
+      }),
+    );
+    if (detail.status === "deleted") {
+      reconciled.set(head.messageId, false);
+    } else if (detail.status === "live" && Option.isSome(detail.data)) {
+      reconciled.set(
+        head.messageId,
+        threadHasCaughtUpTo(head, {
+          sequence: detail.sequence,
+          messages: detail.data.value.messages,
+        }),
+      );
+    }
+  }
   return {
+    reconciled,
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
-    queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
+    queuedMessagesByThreadKey,
     shellStatuses: get(threadOutboxShellStatusesAtom),
-    threads: get(environmentThreadShells.threadShellsAtom),
+    threads,
     projects: get(environmentProjects.projectsAtom),
     serverConfigs: get(environmentServerConfigsAtom),
     connectedEnvironments,
@@ -795,12 +836,8 @@ export function createThreadOutboxDelivery(): {
   // Existing-thread turns the server accepted but whose outbox removal has
   // not landed; the next pass retries only the removal, never the send.
   const acknowledgedExistingThreadMessageIds = new Set<MessageId>();
-  // Revision and workspace each new task's launch carried. Launch replays by command id, so an
-  // unedited task whose reply was lost is resent in that workspace, not handed back.
-  const launchedCreations = new Map<
-    MessageId,
-    { readonly revision: number; readonly workspace: QueuedThreadCreation }
-  >();
+  const recoveryChoices = new WeakMap<QueuedThreadMessage, "asking" | "later" | "retry" | "edit">();
+  let presentingRecovery = false;
   // Targets the shell may have left out hold their thread family until they leave the queue, so
   // the row stays readable through dispatch.
   const familyMounts = new Map<MessageId, () => void>();
@@ -861,6 +898,32 @@ export function createThreadOutboxDelivery(): {
       wakeThreads();
     });
     blockedRecoveries.set(queuedMessage.messageId, { message: queuedMessage, unsubscribe });
+  });
+
+  const beginTurn = Effect.fn("ThreadOutbox.beginTurn")(function* (
+    persistedMessage: QueuedThreadMessage,
+    deliveryRevision: number,
+  ) {
+    const hasAccess = () =>
+      readEnvironmentScope(persistedMessage.environmentId, AuthOrchestrationOperateScope);
+    // Persist before either turn can reach the server. A crash or lost receipt must
+    // leave the queue in reconciliation, even when there were no uploads.
+    if (!hasAccess()) return;
+    const pending = { ...persistedMessage, deliveryUncertain: true };
+    if (!(yield* Effect.promise(() => updateThreadOutboxMessage(pending, deliveryRevision))))
+      return;
+    const pendingRevision = deliveryRevision + 1;
+    const canDispatch = () =>
+      hasAccess() &&
+      !isEditingQueuedMessage(pending.messageId) &&
+      isQueuedMessagePayloadCurrent(pending, pendingRevision);
+    const reject = (reason: string) =>
+      hasAccess()
+        ? restoreQueuedMessage(pending, reason)
+        : Effect.promise(() => updateThreadOutboxMessage(persistedMessage, pendingRevision)).pipe(
+            Effect.asVoid,
+          );
+    return { pending, pendingRevision, canDispatch, reject };
   });
 
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
@@ -971,8 +1034,11 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    const attempt = yield* beginTurn(persistedMessage, deliveryRevision);
+    if (!attempt) return;
+    const { pending, pendingRevision, canDispatch, reject } = attempt;
     if (queuedMessage.compactBeforeSend === true) {
-      if (!hasAccess()) return;
+      if (!canDispatch()) return;
       // Queued, since steering a running turn with a compaction is rejected.
       const compactionResult = yield* deliveryCommand(threadEnvironment.startTurn, {
         environmentId: queuedMessage.environmentId,
@@ -995,15 +1061,13 @@ export function createThreadOutboxDelivery(): {
           resendAfterSocketLoss: false,
         },
       });
-      if (AsyncResult.isFailure(compactionResult) && !hasAccess()) return;
       const compactionFailure = reportCommandFailure(queuedMessage, compactionResult, "start-turn");
-      if (compactionFailure?.action === "retry") return yield* retryDelivery;
+      if (compactionFailure?.action === "retry") return;
       if (compactionFailure?.action === "restore") {
-        return yield* restoreQueuedMessage(persistedMessage, compactionFailure.message);
+        return yield* reject(compactionFailure.message);
       }
-      if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
-    if (!hasAccess()) return;
+    if (!canDispatch()) return;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: {
@@ -1032,22 +1096,20 @@ export function createThreadOutboxDelivery(): {
         interactionMode: sendSettings.interactionMode,
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",
+        ...(queuedMessage.targetRunId === undefined
+          ? {}
+          : { targetRunId: queuedMessage.targetRunId }),
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
         resendAfterSocketLoss: false,
       },
     });
-    if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
     const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn");
-    if (failure?.action === "retry") {
-      return yield* retryDelivery;
-    }
-    if (failure?.action === "restore") {
-      return yield* restoreQueuedMessage(persistedMessage, failure.message);
-    }
+    if (failure?.action === "retry") return;
+    if (failure?.action === "restore") return yield* reject(failure.message);
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
     const outcome = yield* completeQueuedMessageDelivery(
-      persistedMessage,
-      deliveryRevision,
+      pending,
+      pendingRevision,
       deliveredSequence(deliveryResult),
     );
     if (outcome !== "removed") return yield* retryDelivery;
@@ -1139,48 +1201,16 @@ export function createThreadOutboxDelivery(): {
       currentConfig.providers,
     );
     if (!hasAccess()) return;
-    let workspace = creation;
-    const launched = launchedCreations.get(persistedMessage.messageId);
-    if (launched?.revision === deliveryRevision) {
-      workspace = launched.workspace;
-    } else if (creation.pullRequestReference) {
-      const checkout = yield* deliveryCommand(gitEnvironment.preparePullRequestThread, {
-        environmentId: queuedMessage.environmentId,
-        input: { cwd: projectCwd, reference: creation.pullRequestReference, mode: "worktree" },
-      });
-      if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision) || !hasAccess())
-        return;
-      const failure = reportCommandFailure(queuedMessage, checkout, "start-turn");
-      if (failure?.action === "retry") return yield* retryDelivery;
-      if (failure?.action === "restore")
-        return yield* restoreQueuedMessage(persistedMessage, failure.message);
-      if (!AsyncResult.isSuccess(checkout)) return yield* retryDelivery;
-      if (!checkout.value.worktreePath || !checkout.value.isOnPullRequestHead) {
-        const term = changeRequestTermKind(
-          (
-            sourceControlClients.findByChangeRequestUrl(creation.pullRequestReference) ??
-            sourceControlClients.get(undefined)
-          ).changeRequest,
-        );
-        return yield* restoreQueuedMessage(
-          persistedMessage,
-          m(
-            msg(
-              "{term, select, mr {The MR worktree has local changes and could not update to the MR head. Resolve them before trying again.} cr {The change request worktree has local changes and could not update to the change request head. Resolve them before trying again.} other {The PR worktree has local changes and could not update to the PR head. Resolve them before trying again.}}",
-              { term },
-            ),
-          ),
-        );
-      }
-      workspace = {
-        ...creation,
-        workspaceMode: "local",
-        branch: checkout.value.branch,
-        worktreePath: checkout.value.worktreePath,
-        startFromOrigin: false,
-      };
-    }
-    launchedCreations.set(persistedMessage.messageId, { revision: deliveryRevision, workspace });
+    const workspace = {
+      ...creation,
+      workspaceMode: "local" as const,
+      branch: null,
+      worktreePath: creation.worktreePath,
+      startFromOrigin: false,
+    };
+    const attempt = yield* beginTurn(persistedMessage, deliveryRevision);
+    if (!attempt || !attempt.canDispatch()) return;
+    const { pending, pendingRevision, reject } = attempt;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
       environmentId: queuedMessage.environmentId,
       input: buildProjectThreadStartTurnInput({
@@ -1213,18 +1243,13 @@ export function createThreadOutboxDelivery(): {
         worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
       }),
     });
-    if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
     const failure = reportCommandFailure(queuedMessage, deliveryResult, "start-turn");
-    if (failure?.action === "retry") {
-      return yield* retryDelivery;
-    }
-    if (failure?.action === "restore") {
-      return yield* restoreQueuedMessage(persistedMessage, failure.message);
-    }
-    recordPendingThreadCreationOutcome({ kind: "delivered", message: persistedMessage });
+    if (failure?.action === "retry") return;
+    if (failure?.action === "restore") return yield* reject(failure.message);
+    recordPendingThreadCreationOutcome({ kind: "delivered", message: pending });
     const outcome = yield* completeQueuedMessageDelivery(
-      persistedMessage,
-      deliveryRevision,
+      pending,
+      pendingRevision,
       deliveredSequence(deliveryResult),
     );
     if (outcome === "edited") {
@@ -1254,10 +1279,7 @@ export function createThreadOutboxDelivery(): {
       return { _tag: "Wait" };
     }
     const messageId = nextQueuedMessage.messageId;
-    if (
-      nextQueuedMessage.creation === undefined &&
-      acknowledgedExistingThreadMessageIds.has(messageId)
-    ) {
+    if (acknowledgedExistingThreadMessageIds.has(messageId)) {
       if (retryNotBefore(messageId) > Date.now()) {
         return { _tag: "Wait", until: retryNotBefore(messageId) };
       }
@@ -1295,6 +1317,78 @@ export function createThreadOutboxDelivery(): {
     );
     const shellStatus = shellStatuses.get(nextQueuedMessage.environmentId) ?? "empty";
     const serverConfig = serverConfigs.get(nextQueuedMessage.environmentId);
+    if (nextQueuedMessage.deliveryUncertain) {
+      const echoed = inputs.reconciled.get(messageId);
+      if (
+        environment?.connectionState !== "connected" ||
+        shellStatus !== "live" ||
+        echoed === undefined
+      ) {
+        return { _tag: "Wait" };
+      }
+      // A bounded projection can miss a late or paged-out commit. Keep the durable
+      // payload and both IDs while waiting for an echo or an explicit decision.
+      const choice = recoveryChoices.get(nextQueuedMessage);
+      if (!echoed && choice === undefined) {
+        if (presentingRecovery) return { _tag: "Wait" };
+        presentingRecovery = true;
+        recoveryChoices.set(nextQueuedMessage, "asking");
+        const choose = (action: "retry" | "edit" | "later") => {
+          if (disposed || recoveryChoices.get(nextQueuedMessage) !== "asking") return;
+          presentingRecovery = false;
+          const queues = appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom);
+          if (action !== "later" && queues[threadKey]?.includes(nextQueuedMessage)) {
+            recordOutboxEvent(nextQueuedMessage, action);
+          }
+          recoveryChoices.set(nextQueuedMessage, action);
+          wakeThreads();
+        };
+        Dialog.alert(
+          m(msg("Queued message")),
+          m(
+            msg(
+              "Delivery to {environment} is unconfirmed. Check the conversation before retrying.",
+              { environment: environment.environmentLabel.slice(0, 80) },
+            ),
+          ),
+          [
+            { text: m(msg("Not now")), style: "cancel", onPress: () => choose("later") },
+            { text: m(msg("Edit")), onPress: () => choose("edit") },
+            { text: m(msg("Retry")), onPress: () => choose("retry") },
+          ],
+          { cancelable: true, onDismiss: () => choose("later") },
+        );
+        return { _tag: "Wait" };
+      }
+      if (!echoed && (choice === "asking" || choice === "later")) return { _tag: "Wait" };
+      if (echoed || choice === "edit") {
+        return {
+          _tag: "Dispatch",
+          messageId,
+          run: Effect.gen(function* () {
+            if (!(yield* confirmQueued(nextQueuedMessage)) || isEditingQueuedMessage(messageId))
+              return;
+            if (!echoed) {
+              if (creation && thread)
+                return yield* recoverEditedCreationAfterDelivery(nextQueuedMessage);
+              return yield* restoreQueuedMessage(
+                nextQueuedMessage,
+                m(msg("The message could not be sent.")),
+              );
+            }
+            recordOutboxEvent(nextQueuedMessage, "reconciled");
+            clearThreadComposerError(threadKey, messageId);
+            if (creation)
+              recordPendingThreadCreationOutcome({ kind: "delivered", message: nextQueuedMessage });
+            acknowledgedExistingThreadMessageIds.add(messageId);
+            yield* removeAcknowledgedExistingThreadMessage(
+              nextQueuedMessage,
+              acknowledgedExistingThreadMessageIds,
+            );
+          }),
+        };
+      }
+    }
     let familyRead: ThreadFamilyRead | undefined;
     if (
       thread === undefined &&
@@ -1333,13 +1427,10 @@ export function createThreadOutboxDelivery(): {
         );
       }
     }
-    const resendLaunch =
-      creation !== undefined &&
-      launchedCreations.get(messageId)?.revision === threadOutboxRevision(messageId);
+    const retryExisting = nextQueuedMessage.deliveryUncertain && thread !== undefined;
     const deliveryAction = resolveThreadOutboxDeliveryAction({
-      isCreation: creation !== undefined,
-      // A resend goes through the same gates as the first launch.
-      threadExists: thread !== undefined && !resendLaunch,
+      isCreation: creation !== undefined && !retryExisting,
+      threadExists: thread !== undefined,
       shellStatus,
       environmentConnected: environment?.connectionState === "connected",
       ...(familyRead === undefined ? {} : { familyRead }),
@@ -1353,8 +1444,25 @@ export function createThreadOutboxDelivery(): {
       // An empty family read changes no merged row, so nothing else would wake the thread.
       return { _tag: "Backoff", messageId };
     }
+    if (deliveryAction === "remove" && nextQueuedMessage.deliveryUncertain) {
+      return {
+        _tag: "Dispatch",
+        messageId,
+        run: restoreQueuedMessage(nextQueuedMessage, m(msg("The message could not be sent."))),
+      };
+    }
     if (deliveryAction === "send" && !operableEnvironments.has(nextQueuedMessage.environmentId)) {
       return { _tag: "Wait" };
+    }
+    // Reconcile first. Only an explicit retry against an existing thread has a known target.
+    const targetError = legacyTaskTargetError(creation);
+    if (targetError !== null && !retryExisting && deliveryAction !== "wait") {
+      if (!operableEnvironments.has(nextQueuedMessage.environmentId)) return { _tag: "Wait" };
+      return {
+        _tag: "Dispatch",
+        messageId,
+        run: restoreQueuedMessage(nextQueuedMessage, targetError),
+      };
     }
     const dispatchStep = resolveThreadOutboxDispatchStep({
       deliveryAction,
@@ -1393,11 +1501,14 @@ export function createThreadOutboxDelivery(): {
           creation.projectCwd ??
           null)
         : null;
-    if (deliveryAction === "send" && creation !== undefined) {
+    if (deliveryAction === "send" && creation !== undefined && !retryExisting) {
       if (!isQueuedThreadCreationSendable(nextQueuedMessage)) {
         return { _tag: "Wait" };
       }
-      if (creationProjectCwd === null && shellStatus !== "live") {
+      if (
+        creationProjectCwd === null &&
+        (shellStatus !== "live" || nextQueuedMessage.deliveryUncertain)
+      ) {
         return { _tag: "Wait" };
       }
     }
@@ -1427,20 +1538,20 @@ export function createThreadOutboxDelivery(): {
           nextQueuedMessage,
         );
         const liveDeliveryAction = resolveThreadOutboxDeliveryAction({
-          isCreation: creation !== undefined,
-          threadExists: liveThread !== undefined && !resendLaunch,
+          isCreation: creation !== undefined && !retryExisting,
+          threadExists: liveThread !== undefined,
           shellStatus,
           environmentConnected: environment?.connectionState === "connected",
         });
         if (liveDeliveryAction !== "send") return;
       }
       if (deliveryAction === "remove") {
-        // Edited since launch, or launched before a restart that lost the revision: hand it back.
+        // A task edited during its launch belongs to the composer.
         return yield* creation !== undefined
           ? recoverEditedCreationAfterDelivery(nextQueuedMessage)
           : removeQueuedMessage("[thread-outbox] failed to remove message for a missing thread");
       }
-      if (creation !== undefined) {
+      if (creation !== undefined && !retryExisting) {
         return yield* creationProjectCwd !== null
           ? sendQueuedCreation(nextQueuedMessage, creation, creationProjectCwd)
           : removeQueuedMessage("[thread-outbox] dropped pending task for a missing project");
@@ -1525,6 +1636,7 @@ export function createThreadOutboxDelivery(): {
     );
     for (const message of queued) {
       if (ready.has(message.environmentId) && !readyEnvironmentIds.has(message.environmentId)) {
+        if (recoveryChoices.get(message) === "later") recoveryChoices.delete(message);
         clearRetry(message.messageId);
       }
     }
@@ -1533,9 +1645,6 @@ export function createThreadOutboxDelivery(): {
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
-    }
-    for (const messageId of launchedCreations.keys()) {
-      if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);
     }
     for (const [messageId, release] of familyMounts) {
       if (!queuedMessageIds.has(messageId)) {
@@ -1605,7 +1714,7 @@ export function createThreadOutboxDelivery(): {
 function loadThreadOutbox(isActive: () => boolean): void {
   void threadOutboxManager.load().then((loaded) => {
     if (loaded || !isActive()) return;
-    Dialog.alert(
+    Dialog.error(
       m(msg("Some queued messages could not be loaded")),
       m(
         msg(

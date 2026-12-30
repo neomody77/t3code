@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../lib/coreWorkbench";
 import { vcsActionLabelText } from "@t3tools/client-runtime/state/vcs";
 import { useMessages } from "gt-react-native";
 import { useMemo } from "react";
@@ -21,11 +22,11 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
 
   const selectedThreadGitTarget = {
     environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
+    cwd: builtinGitEnabled ? selectedThreadCwd : null,
   };
   const gitActionState = useVcsActionState(selectedThreadGitTarget);
   const sourceControlDiscovery = useEnvironmentQuery(
-    selectedThread === null
+    !builtinGitEnabled || selectedThread === null
       ? null
       : sourceControlEnvironment.discovery({
           environmentId: selectedThread.environmentId,
@@ -35,7 +36,7 @@ export function useSelectedThreadGitState(repository?: GitRepositoryTarget) {
 
   const selectedThreadBranchTarget = {
     environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadCwd,
+    cwd: builtinGitEnabled ? selectedThreadCwd : null,
     query: null,
   };
   const selectedThreadBranchState = useBranches(selectedThreadBranchTarget);

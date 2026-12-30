@@ -12,7 +12,9 @@ export function PdfPreview(props: { readonly uri: string }) {
   return (
     <View className="flex-1 bg-card">
       {error ? (
-        <FilePreviewNotice title={gt("Could not load PDF")}>{error}</FilePreviewNotice>
+        <FilePreviewNotice error={true} title={gt("Could not load PDF")}>
+          {error}
+        </FilePreviewNotice>
       ) : null}
       <WebView
         source={{ uri: props.uri }}

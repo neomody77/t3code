@@ -22,6 +22,7 @@ export function PullRequestReadStatus(props: {
     <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
   ) : props.error ? (
     <EmptyState
+      error={true}
       title={gt(
         "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}",
         {

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -95,9 +96,9 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         </Text>
       ) : null}
       {error || detailQuery.error ? (
-        <Text selectable className="text-sm text-danger-foreground">
+        <ErrorText selectable className="text-sm text-danger-foreground">
           {error ?? detailQuery.error}
-        </Text>
+        </ErrorText>
       ) : null}
     </PullRequestSheetContent>
   );

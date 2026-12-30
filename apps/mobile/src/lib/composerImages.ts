@@ -24,6 +24,7 @@ import {
 } from "./composerAttachmentFiles";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
+import type { ImageCropSelection } from "./composerImageCrop";
 import { fitComposerImage, renderPhoto } from "./composerImageFit";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -434,6 +435,11 @@ export async function pickComposerMedia(input: {
   readonly existingCount: number;
   readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
+  readonly cropSingleImage?: (input: {
+    readonly uri: string;
+    readonly name: string;
+    readonly mimeType: string;
+  }) => Promise<ImageCropSelection | null>;
 }): Promise<{
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
@@ -532,56 +538,116 @@ export async function pickComposerMedia(input: {
     }
 
     const name = asset.fileName?.trim() || "image";
-    // Android content streams can exceed their reported size; measure the file before loading bytes into JS.
-    let sourceBytes: number | null = null;
-    try {
-      const { File } = await import("expo-file-system");
-      sourceBytes = new File(asset.uri).size;
-    } catch {
-      sourceBytes = null;
+    let cropResult: { base64: string; mimeType: string; name: string; uri: string } | null = null;
+    if (
+      input.cropSingleImage !== undefined &&
+      result.assets.length === 1 &&
+      mimeType !== "image/gif"
+    ) {
+      const selection = await input.cropSingleImage({
+        uri: asset.uri,
+        name,
+        mimeType: mimeType || "image/jpeg",
+      });
+      if (selection === null) {
+        return { attachments: [], error: null };
+      }
+      if (selection.modified) {
+        let tempCroppedUri: string | null = null;
+        try {
+          const { cropComposerImageUri, croppedImageName } = await import("./composerImageCrop");
+          const cropped = await cropComposerImageUri({
+            uri: asset.uri,
+            mimeType: mimeType || "image/jpeg",
+            rotation: selection.rotation,
+            cropRect: selection.cropRect,
+          });
+          tempCroppedUri = cropped.uri;
+          cropResult = {
+            base64: cropped.base64,
+            mimeType: cropped.mimeType,
+            name: croppedImageName(name, cropped.mimeType),
+            uri: cropped.uri,
+          };
+        } catch {
+          if (tempCroppedUri !== null) {
+            try {
+              const { File } = await import("expo-file-system");
+              const file = new File(tempCroppedUri);
+              if (file.exists) file.delete();
+            } catch {
+              // ignore cleanup errors
+            }
+          }
+          error = m(msg("Failed to read ''{name}''.", { name }));
+          continue;
+        }
+      }
     }
-    // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
-    const originalMimeType =
-      mimeType !== undefined &&
-      isProviderSendTurnSupportedImageMimeType(mimeType) &&
-      sourceBytes !== null &&
-      sourceBytes > 0 &&
-      sourceBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
-        ? mimeType
-        : null;
 
     let image: { base64: string; mimeType: string; name: string; uri: string };
-    try {
-      if (originalMimeType !== null) {
+    if (cropResult !== null) {
+      image = cropResult;
+    } else {
+      // Android content streams can exceed their reported size; measure the file before loading bytes into JS.
+      let sourceBytes: number | null = null;
+      try {
         const { File } = await import("expo-file-system");
-        const base64 = await new File(asset.uri).base64();
-        const fitted = await fitComposerImage({
-          uri: asset.uri,
-          mimeType: originalMimeType,
-          base64,
-        });
-        image = {
-          base64: fitted?.base64 ?? base64,
-          mimeType: originalMimeType,
-          name,
-          uri: fitted?.uri ?? asset.uri,
-        };
-      } else {
-        const rendered = await renderPhoto(asset.uri);
-        image = {
-          base64: rendered.base64,
-          mimeType: "image/jpeg",
-          name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
-          uri: rendered.uri,
-        };
+        sourceBytes = new File(asset.uri).size;
+      } catch {
+        sourceBytes = null;
       }
-    } catch {
-      error = m(msg("Failed to read ''{name}''.", { name }));
-      continue;
+      // Pass through supported, under-cap originals unchanged to preserve transparency and animation.
+      const originalMimeType =
+        mimeType !== undefined &&
+        isProviderSendTurnSupportedImageMimeType(mimeType) &&
+        sourceBytes !== null &&
+        sourceBytes > 0 &&
+        sourceBytes <= PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+          ? mimeType
+          : null;
+
+      try {
+        if (originalMimeType !== null) {
+          const { File } = await import("expo-file-system");
+          const base64 = await new File(asset.uri).base64();
+          const fitted = await fitComposerImage({
+            uri: asset.uri,
+            mimeType: originalMimeType,
+            base64,
+          });
+          image = {
+            base64: fitted?.base64 ?? base64,
+            mimeType: originalMimeType,
+            name,
+            uri: fitted?.uri ?? asset.uri,
+          };
+        } else {
+          const rendered = await renderPhoto(asset.uri);
+          image = {
+            base64: rendered.base64,
+            mimeType: "image/jpeg",
+            name: /\.jpe?g$/i.test(name) ? name : `${name.replace(/\.[^.]+$/, "")}.jpg`,
+            uri: rendered.uri,
+          };
+        }
+      } catch {
+        error = m(msg("Failed to read ''{name}''.", { name }));
+        continue;
+      }
     }
 
     const sizeBytes = estimateBase64ByteSize(image.base64);
     if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      if (cropResult !== null) {
+        try {
+          const { File } = await import("expo-file-system");
+          const temp = new File(cropResult.uri);
+          if (temp.exists) temp.delete();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
       error = m(msg("''{name}'' exceeds the 10 MB attachment limit.", { name }));
       continue;
     }
@@ -597,6 +663,16 @@ export async function pickComposerMedia(input: {
       );
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg("Failed to read ''{name}''.", { name }));
+    } finally {
+      if (cropResult !== null) {
+        try {
+          const { File } = await import("expo-file-system");
+          const temp = new File(cropResult.uri);
+          if (temp.exists) temp.delete();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
     }
   }
 

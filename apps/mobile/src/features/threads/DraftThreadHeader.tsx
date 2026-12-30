@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import { uuidv4 } from "../../lib/uuid";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNavigation } from "@react-navigation/native";
@@ -29,9 +30,11 @@ export function DraftThreadHeader(props: {
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canWriteGit = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const status = useEnvironmentQuery(
-    props.cwd ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } }) : null,
+    builtinGitEnabled && props.cwd
+      ? vcsEnvironment.status({ environmentId, input: { cwd: props.cwd } })
+      : null,
   );
-  const target = { environmentId, cwd: props.cwd };
+  const target = { environmentId, cwd: builtinGitEnabled ? props.cwd : null };
   const progress = useVcsActionState(target);
   const runAction = useAtomCommand(vcsActionManager.runStackedAction(target), {
     reportFailure: false,
@@ -79,7 +82,7 @@ export function DraftThreadHeader(props: {
           if (!canWriteGit || !props.cwd) return;
           const result = await pull({ environmentId, input: { cwd: props.cwd } });
           if (AsyncResult.isFailure(result))
-            Dialog.alert(gt("Could not pull"), String(Cause.squash(result.cause)));
+            Dialog.error(gt("Could not pull"), String(Cause.squash(result.cause)));
         },
         onRunAction: async (input) => {
           if (!canWriteGit || !props.cwd) return null;
@@ -89,7 +92,7 @@ export function DraftThreadHeader(props: {
             actionId: uuidv4(),
           });
           if (AsyncResult.isFailure(result)) {
-            Dialog.alert(gt("Git action failed"), String(Cause.squash(result.cause)));
+            Dialog.error(gt("Git action failed"), String(Cause.squash(result.cause)));
             return null;
           }
           return result.value;

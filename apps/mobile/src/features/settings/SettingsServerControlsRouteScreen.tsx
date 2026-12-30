@@ -26,6 +26,7 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -34,11 +35,14 @@ import { SourceControlProvidersSection } from "./components/SourceControlProvide
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { useSettingsWriter } from "./useSettingsWriter";
+import { useEnvironmentServerConfig } from "../../state/entities";
+import { buildModelOptions } from "../../lib/modelOptions";
 import {
   managedSettingReason,
   planMobileScopedSettingsClear,
   planMobileScopedSettingsPatch,
   resolveMobileSettingsTargets,
+  uniformDefaultModelSelection,
   uniformMobileSetting,
   type ScopedMobileSettingsTarget,
 } from "./settings-scoped-server";
@@ -57,6 +61,7 @@ const PAGE_TITLES: Record<SettingsPage, string> = {
 
 const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettingKey[]> = {
   threads: [
+    "defaultModelSelection",
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
     "responseStreamingMode",
@@ -165,6 +170,64 @@ function planServerSettingsWrites(
       ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
       : []),
   ];
+}
+
+function DefaultModelSection(props: {
+  readonly targets: readonly ScopedMobileSettingsTarget[];
+  readonly reference: ScopedMobileSettingsTarget;
+  readonly projectSelected: boolean;
+  readonly disabled: boolean;
+  readonly managedReason: string | undefined;
+  readonly onClear: () => void;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { mixed, value } = uniformDefaultModelSelection(props.targets);
+  const config = useEnvironmentServerConfig(props.reference.environment.environmentId);
+  const models = buildModelOptions(config, value, undefined, props.reference.projectId);
+  const matched =
+    value === null
+      ? undefined
+      : models.find(
+          (option) =>
+            option.selection.instanceId === value.instanceId &&
+            option.selection.model === value.model,
+        );
+  const summary = mixed
+    ? gt("Mixed")
+    : value === null
+      ? gt("Automatic")
+      : matched
+        ? `${matched.providerLabel} · ${matched.label}`
+        : `${value.instanceId} · ${value.model}`;
+  const footer =
+    props.managedReason ??
+    (props.projectSelected
+      ? gt("Default model for new threads in this project.")
+      : gt("Default model for new threads. Projects can override it."));
+  return (
+    <SettingsSection
+      title={gt("Default model")}
+      footer={footer}
+      trailing={mixed ? <MixedValuesLabel projectSelected={props.projectSelected} /> : null}
+    >
+      <SettingsRow
+        icon="bolt.circle"
+        label={gt("Default model")}
+        value={summary}
+        disabled={props.disabled}
+        onPress={() => navigation.navigate("SettingsDefaultModel")}
+      />
+      {!mixed && value !== null ? (
+        <ListActionRow
+          icon="arrow.uturn.backward"
+          label={gt("Use automatic default")}
+          disabled={props.disabled}
+          onPress={props.onClear}
+        />
+      ) : null}
+    </SettingsSection>
+  );
 }
 
 export function SettingsThreadsRouteScreen() {
@@ -324,6 +387,14 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
             ) : null}
             {props.page === "threads" ? (
               <>
+                <DefaultModelSection
+                  targets={targets}
+                  reference={reference}
+                  projectSelected={projectSelected}
+                  disabled={disabledFor("defaultModelSelection")}
+                  managedReason={managed("defaultModelSelection")}
+                  onClear={() => write({ defaultModelSelection: null })}
+                />
                 <SettingsSection
                   title={gt("Default workspace")}
                   footer={managed("defaultThreadEnvMode")}

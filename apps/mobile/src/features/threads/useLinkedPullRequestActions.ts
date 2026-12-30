@@ -60,7 +60,11 @@ export function useLinkedPullRequestActions(input: {
     const result = await pending;
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
-    Dialog.alert(failureTitle, errorDisplayMessage(cause, m) ?? gt("Try again."));
+    Dialog.threadError(
+      thread?.id ?? null,
+      failureTitle,
+      errorDisplayMessage(cause, m) ?? gt("Try again."),
+    );
   };
 
   const setLinked = (
@@ -119,7 +123,8 @@ export function useLinkedPullRequestActions(input: {
           m,
         );
         if (resolved === null) {
-          Dialog.alert(
+          Dialog.threadError(
+            thread?.id ?? null,
             gt(
               "{term, select, mr {Couldn't link this merge request} cr {Couldn't link this change request} other {Couldn't link this pull request}}",
               { term },
@@ -132,7 +137,8 @@ export function useLinkedPullRequestActions(input: {
           return;
         }
         if ("error" in resolved) {
-          Dialog.alert(
+          Dialog.threadError(
+            thread?.id ?? null,
             gt(
               "{term, select, mr {Couldn't link this merge request} cr {Couldn't link this change request} other {Couldn't link this pull request}}",
               { term },
@@ -185,7 +191,8 @@ export function useLinkedPullRequestActions(input: {
               sourceControlClients.get(undefined)
             ).changeRequest,
           );
-          Dialog.alert(
+          Dialog.threadError(
+            thread?.id ?? null,
             gt(
               "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
               { term },

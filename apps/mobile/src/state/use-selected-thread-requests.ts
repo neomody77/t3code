@@ -393,7 +393,8 @@ export function useSelectedThreadRequests() {
             attachment.uploadEnvironmentId !== selectedThreadShell.environmentId,
         )
       ) {
-        Dialog.alert(
+        Dialog.threadError(
+          selectedThreadShell.id,
           m(msg("Attachments are not ready")),
           m(msg("Wait for uploads to finish, or retry failed uploads.")),
         );

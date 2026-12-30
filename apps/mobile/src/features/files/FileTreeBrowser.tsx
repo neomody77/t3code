@@ -1,3 +1,5 @@
+import * as Dialog from "../../components/ui/Dialog";
+import { ErrorText } from "../../components/ui/ErrorText";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import { LegendList } from "@legendapp/list/react-native";
@@ -40,16 +42,32 @@ const FileTreeRow = function FileTreeRow(props: {
   readonly loading: boolean;
   readonly onPressDirectory: (path: string, expand: boolean) => void;
   readonly onPreviewFile?: (path: string) => void;
+  readonly onDownloadFile?: ((path: string) => void) | undefined;
   readonly onPressFile: (path: string) => void;
 }) {
   const { node, depth } = props.item;
   const gt = useGT();
+  const download = node.kind === "file" ? props.onDownloadFile : undefined;
+  const fileActions = download
+    ? () =>
+        Dialog.alert(node.name, undefined, [
+          { text: gt("Cancel"), style: "cancel" },
+          { text: gt("Download", { $context: "verb" }), onPress: () => download(node.path) },
+        ])
+    : undefined;
 
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={node.path}
       accessibilityState={{ selected: props.selected }}
+      onLongPress={fileActions}
+      accessibilityActions={
+        fileActions ? [{ name: "longpress", label: gt("File actions") }] : undefined
+      }
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === "longpress") fileActions?.();
+      }}
       onPressIn={() => {
         if (node.kind === "file") {
           props.onPreviewFile?.(node.path);
@@ -119,6 +137,7 @@ export function FileTreeBrowser(props: {
   readonly loadingDirectories: ReadonlySet<string>;
   readonly onLoadDirectory: (path: string, retry?: boolean) => void;
   readonly onPreviewFile?: (path: string) => void;
+  readonly onDownloadFile?: ((path: string) => void) | undefined;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
 }) {
@@ -213,6 +232,7 @@ export function FileTreeBrowser(props: {
       onPressDirectory={toggleDirectory}
       onPreviewFile={onPreviewFile}
       onPressFile={handleSelectFile}
+      onDownloadFile={props.onDownloadFile}
     />
   );
 
@@ -244,9 +264,12 @@ export function FileTreeBrowser(props: {
       ListHeaderComponent={
         <>
           {props.error && props.entries.length > 0 ? (
-            <Text accessibilityRole="alert" className="mx-4 my-2 text-xs text-foreground-muted">
+            <ErrorText
+              accessibilityRole="alert"
+              className="mx-4 my-2 text-xs text-foreground-muted"
+            >
               {props.error}
-            </Text>
+            </ErrorText>
           ) : null}
           {props.searchTruncated ? (
             <Text className="mx-4 my-2 text-xs text-foreground-muted">
@@ -262,12 +285,12 @@ export function FileTreeBrowser(props: {
               <Text className="text-sm font-t3-bold text-foreground">
                 <T>Files unavailable</T>
               </Text>
-              <Text
+              <ErrorText
                 accessibilityRole="alert"
                 className="mt-1 text-xs leading-normal text-foreground-muted"
               >
                 {props.error}
-              </Text>
+              </ErrorText>
               <View className="mt-3">
                 <Button
                   label={gt("Try again")}

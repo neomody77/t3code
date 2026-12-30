@@ -50,7 +50,7 @@ function NativeFilePreview(props: FilePreviewViewerProps) {
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
     else
-      Dialog.alert(
+      Dialog.error(
         gt("Could not open preview"),
         gt("The file could not be loaded. Please try again."),
       );

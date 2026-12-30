@@ -35,15 +35,22 @@ export function useConnectionsReady() {
   return useAtomValue(workspaceConnections.isReadyAtom);
 }
 
-export const workspaceStateAtom = Atom.make((get) =>
-  projectWorkspaceState({
+export const workspaceStateAtom = Atom.make((get) => {
+  const environments = get(workspaceConnections.environmentsAtom);
+  const state = projectWorkspaceState({
     isReady: get(workspaceConnections.isReadyAtom),
     networkStatus: get(environmentCatalog.networkStatusValueAtom),
-    environments: get(workspaceConnections.environmentsAtom),
+    environments,
     shellSummary: get(environmentShellSummaryAtom),
     hasSyncingConnectedEnvironment: get(hasSyncingConnectedEnvironmentAtom),
-  }),
-).pipe(Atom.withLabel("mobile:workspace-state"));
+  });
+  const pendingShellEnvironmentCount = environments.filter(
+    (environment) =>
+      environment.isEnabled &&
+      isEnvironmentShellPending(get(environmentShell.stateValueAtom(environment.environmentId))),
+  ).length;
+  return { ...state, pendingShellEnvironmentCount };
+}).pipe(Atom.withLabel("mobile:workspace-state"));
 
 export function useWorkspaceState() {
   return {

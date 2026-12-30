@@ -1,0 +1,47 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'com.t3tools.tailcat'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3tailcat'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+    consumerProguardFiles 'consumer-rules.pro'
+    ndk { abiFilters 'arm64-v8a', 'x86_64' }
+  }
+}
+
+if (!file('libs/tailcat.aar').exists()) {
+  throw new GradleException('Missing tailcat.aar. Run: node scripts/build-tailcat.ts --target android')
+}
+
+// A library AAR cannot directly embed another local AAR. Expose its classes and
+// native libraries as inputs so the application packages them without a nested AAR.
+def tailcatContents = zipTree(file('libs/tailcat.aar'))
+def tailcatExtract = layout.buildDirectory.dir('tailcat').get().asFile
+tasks.register('extractTailcat', Copy) {
+  from tailcatContents
+  into tailcatExtract
+}
+android.sourceSets.main.jniLibs.srcDir(new File(tailcatExtract, 'jni'))
+
+def tailcatNotices = layout.buildDirectory.dir('tailcat-notices').get().asFile
+tasks.register('packageTailcatNotices', Copy) {
+  from(file('../../../../../packages/tailcat/NOTICE')) { rename { 'tailcat-NOTICE.txt' } }
+  from(file('../../../../../packages/tailcat/LICENSE')) { rename { 'tailcat-LICENSE.txt' } }
+  into tailcatNotices
+}
+android.sourceSets.main.assets.srcDir(tailcatNotices)
+tasks.named('preBuild').configure { dependsOn 'extractTailcat', 'packageTailcatNotices' }
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+  implementation project(':expo-modules-core')
+  implementation files(new File(tailcatExtract, 'classes.jar')).builtBy('extractTailcat')
+  testImplementation 'junit:junit:4.13.2'
+}

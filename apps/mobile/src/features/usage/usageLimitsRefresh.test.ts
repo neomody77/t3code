@@ -7,6 +7,7 @@ import { expect, it, vi } from "vite-plus/test";
 type RefreshResult = AsyncResult.AsyncResult<void, string>;
 
 const state = vi.hoisted(() => ({
+  requests: vi.fn(),
   refresh: (_environmentId: string): Promise<RefreshResult> => {
     throw new Error("refresh not set up");
   },
@@ -18,7 +19,10 @@ vi.mock("../../state/server", async () => {
       refreshProviders: {
         label: "refresh providers",
         run: (_registry: unknown, input: { readonly environmentId: string }) =>
-          Effect.promise(() => state.refresh(input.environmentId)).pipe(
+          Effect.promise(() => {
+            state.requests(input);
+            return state.refresh(input.environmentId);
+          }).pipe(
             Effect.flatMap((result) =>
               result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.void,
             ),
@@ -38,6 +42,7 @@ const success: RefreshResult = AsyncResult.success(undefined);
 const failure: RefreshResult = AsyncResult.failure(Cause.fail("offline"));
 
 function setup(refresh: (environmentId: string) => Promise<RefreshResult>) {
+  state.requests.mockClear();
   state.refresh = refresh;
   const registry = AtomRegistry.make();
   return {
@@ -60,6 +65,10 @@ it("keeps a newer environment failure when an older refresh finishes", async () 
   failures([a, b]);
   const first = refreshEnvironmentLimits(registry, a);
   await refreshEnvironmentLimits(registry, b, { automatic: true });
+  expect(state.requests.mock.calls).toEqual([
+    [{ environmentId: a, input: { refreshUsageLimits: true } }],
+    [{ environmentId: b, input: { refreshUsageLimits: true } }],
+  ]);
   expect(failures([a, b])).toEqual([b]);
   pending.resolve(success);
   await first;

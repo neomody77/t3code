@@ -1,3 +1,4 @@
+import { ErrorText } from "../../../components/ui/ErrorText";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { FileDiffMetadata } from "@pierre/diffs";
@@ -170,7 +171,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                 <T>This guide was rewritten. Go back to start the new tour.</T>
               </Text>
             ) : !stop ? (
-              <Text>{state.error ?? gt("Loading stop…")}</Text>
+              <ErrorText enabled={!!state.error}>{state.error ?? gt("Loading stop…")}</ErrorText>
             ) : (
               <>
                 <GuideNotice state={state} />
@@ -210,7 +211,9 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
                     />
                   ))
                 )}
-                {diff.error ? <Text className="text-danger-foreground">{diff.error}</Text> : null}
+                {diff.error ? (
+                  <ErrorText className="text-danger-foreground">{diff.error}</ErrorText>
+                ) : null}
                 {notes.length ? (
                   <View className="gap-4">
                     <Text className="font-t3-semibold">

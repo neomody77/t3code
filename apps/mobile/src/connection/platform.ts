@@ -17,6 +17,9 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
+import TailcatNative from "../../modules/t3-tailcat";
+import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
+import { makeTailcatGateway } from "./tailcat-gateway";
 import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
@@ -26,6 +29,28 @@ import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import * as ConnectionStorage from "./storage";
+import {
+  getConnectionActivityStatus,
+  subscribeBackgroundConnections,
+} from "./background-connection";
+
+const layerConnectionActivity = Layer.succeed(
+  ClientCapabilities.ConnectionActivity,
+  ClientCapabilities.ConnectionActivity.of({
+    status: Effect.sync(getConnectionActivityStatus),
+    changes: Stream.callback<"active" | "suspended">((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const report = () => Queue.offerUnsafe(queue, getConnectionActivityStatus());
+          const remove = subscribeBackgroundConnections(report);
+          report();
+          return remove;
+        }),
+        (remove) => Effect.sync(remove),
+      ).pipe(Effect.asVoid),
+    ),
+  }),
+);
 
 function networkStatus(state: Network.NetworkState): "unknown" | "offline" | "online" {
   if (state.isConnected === false) {
@@ -149,6 +174,8 @@ const layerWakeups = Wakeups.layer({
 const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {
     const storage = yield* MobileStorage.MobileStorage;
+    const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
+    const tailcat = yield* makeTailcatGateway(TailcatNative, secureStorage);
     return Context.make(
       ClientCapabilities.CloudSession,
       ClientCapabilities.CloudSession.of({
@@ -184,15 +211,15 @@ const layerCapabilities = Layer.effectContext(
         }),
       }),
     ).pipe(
+      Context.add(ClientCapabilities.TailcatGateway, tailcat),
       Context.add(
         ClientCapabilities.PrimaryEnvironmentAuth,
         ClientCapabilities.PrimaryEnvironmentAuth.of({
           bearerToken: Effect.succeedNone,
         }),
       ),
-      // The relay device id already persists in secure storage; analytics only sends its hash.
       Context.add(ClientCapabilities.AnalyticsDevice, {
-        id: storage.loadOrCreateAgentAwarenessDeviceId.pipe(Effect.option),
+        id: Effect.succeedNone,
       }),
       Context.add(
         ClientCapabilities.RelayDeviceIdentity,
@@ -269,6 +296,7 @@ type ConnectionPlatformLayerSource =
   | typeof layerProvidedConnectionStorage
   | typeof Runtime.layer
   | typeof layerConnectivity
+  | typeof layerConnectionActivity
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
   | typeof layerPlatformConnectionSource
@@ -282,6 +310,7 @@ export const layer: Layer.Layer<
   layerProvidedConnectionStorage,
   Runtime.layer,
   layerConnectivity,
+  layerConnectionActivity,
   layerWakeups,
   layerProvidedCapabilities,
   layerPlatformConnectionSource,

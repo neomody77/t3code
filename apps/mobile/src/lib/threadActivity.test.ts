@@ -1151,6 +1151,15 @@ describe("buildThreadFeed", () => {
           : [],
       );
 
+    const inline = ["one", "two"].map((id, index) => ({
+      ...subagent(id, "2026-06-20T00:00:03.000Z", index + 2, "completed"),
+      origin: "provider_native" as const,
+      childThreadId: null,
+      progress: "Read\nEdit",
+      result: `Completed ${id}`,
+    }));
+    expect(visibleSubagentIds(present(inline))).toEqual(["one", "two"]);
+
     const live = present([subagent("item-live", "2026-06-20T00:00:03.000Z", 2, "running")]);
     expect(live.map((entry) => entry.type)).toEqual([
       "message",
@@ -1405,6 +1414,80 @@ describe("buildThreadFeed", () => {
         ]),
       ),
     ).toBeUndefined();
+  });
+
+  it("tracks resumed output above three steers and labels only foreground Agent work", () => {
+    const at = (s: number) => `2026-06-20T00:00:0${s}.000Z`;
+    const run = { runId, status: "running" as const, startedAt: at(0), completedAt: null };
+    const agent = {
+      ...base("agent", at(2), 2),
+      type: "dynamic_tool" as const,
+      toolName: "Agent",
+      input: { run_in_background: false },
+      status: "running" as const,
+      completedAt: null,
+    };
+    const rows = (
+      s: number,
+      work: OrchestrationV2TurnItem[] = [agent],
+      status: "running" | "interrupted" | "failed" | "cancelled" = "running",
+    ) => {
+      const items: OrchestrationV2TurnItem[] = [
+        userMessage(at(0)),
+        {
+          ...assistantMessage(at(1)),
+          text: "x".repeat(s),
+          streaming: true,
+          status: "running",
+          completedAt: null,
+          updatedAt: DateTime.makeUnsafe(at(s)),
+        },
+        ...work,
+        ...[3, 4, 5].map((i) => ({
+          ...userMessage(at(i)),
+          id: TurnItemId.make(`s${i}`),
+          messageId: MessageId.make(`s${i}`),
+          inputIntent: "steer" as const,
+          ordinal: i,
+        })),
+      ];
+      return deriveThreadFeedPresentation(
+        buildThreadFeed(items.map((item, i) => projected(item, i))),
+        { ...run, status },
+        new Set(),
+        new Set(),
+        at(0),
+      ).filter((row) => row.type === "thinking");
+    };
+    expect(rows(1)).toMatchObject([{ label: "Waiting on a subagent" }]);
+    expect(rows(6)).toHaveLength(0);
+    expect(rows(6, [])).toHaveLength(0);
+    for (const work of [
+      { ...agent, input: { run_in_background: true } },
+      { ...agent, input: {} },
+      { ...agent, input: null },
+      { ...agent, toolName: "Other" },
+      { ...agent, status: "failed" as const },
+    ]) {
+      const thinking = rows(1, [work]);
+      expect(thinking).toHaveLength(1);
+      expect(thinking[0]?.label).toBeUndefined();
+    }
+    expect(
+      rows(1, [
+        {
+          ...base("approval", at(2), 2),
+          type: "approval_request",
+          status: "waiting",
+          completedAt: null,
+          requestId: RuntimeRequestId.make("approval"),
+          requestKind: "command",
+          prompt: "Allow?",
+        },
+      ]),
+    ).toHaveLength(0);
+    for (const status of ["interrupted", "failed", "cancelled"] as const)
+      expect(rows(1, [agent], status)).toHaveLength(0);
   });
 
   it("does not show Thinking once the provider turn has ended or its reply is streaming", () => {
@@ -1786,6 +1869,7 @@ describe("subagent continued by a later turn", () => {
     expect(presented.map((entry) => entry.id)).toEqual([
       "prompt-1",
       `run-fold:${runId}`,
+      "local:thread-1:subagent",
       "answer-1",
       "prompt-2",
       `run-fold:${run2}`,
@@ -1800,12 +1884,12 @@ describe("subagent continued by a later turn", () => {
       new Set(),
       at(30),
     );
-    expect(live.slice(3, 6).map((entry) => entry.id)).toEqual([
+    expect(live.slice(4, 7).map((entry) => entry.id)).toEqual([
       "prompt-2",
       `run-fold:${run2}`,
       expect.not.stringMatching(/^run-fold:/),
     ]);
-    expect(live[4]).toMatchObject({ workingSince: at(30) });
+    expect(live[5]).toMatchObject({ workingSince: at(30) });
     expect(live.filter((entry) => entry.type === "run-fold")).toHaveLength(2);
   });
 
@@ -2277,4 +2361,23 @@ it("caps live thought previews while preserving reasoning detail", () => {
   expect(activity.detail).toBe(text);
   expect(JSON.parse(activity.getFullDetail()!).item).toMatchObject({ text });
   expect(activity.getCopyText()).toContain(text);
+});
+
+it("places the standalone Agents row below Thinking", () => {
+  const at = "2026-06-20T00:00:02.000Z";
+  const feed = buildThreadFeed([projected(userMessage(), 0)]);
+  const rows = deriveThreadFeedPresentation(
+    feed,
+    { runId, status: "running", startedAt: at, completedAt: null },
+    new Set(),
+    new Set(),
+    at,
+    false,
+    undefined,
+    { toolCallVisibility: "hideAll", revealedMessageId: null, hasSubagents: true },
+  );
+  const thinkingIndex = rows.findIndex((row) => row.type === "thinking");
+  const agentsIndex = rows.findIndex((row) => row.type === "run-fold" && row.id === "thread-agents");
+  expect(thinkingIndex).toBeGreaterThanOrEqual(0);
+  expect(agentsIndex).toBeGreaterThan(thinkingIndex);
 });

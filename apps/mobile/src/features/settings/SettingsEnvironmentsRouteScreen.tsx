@@ -9,9 +9,9 @@ import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SettingsScreen } from "./components/SettingsScreen";
+import { BackgroundConnectionSection } from "./components/BackgroundConnectionSection";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
-import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -130,6 +130,7 @@ export function SettingsEnvironmentsRouteScreen() {
           ) : undefined
         }
       >
+        <BackgroundConnectionSection />
         <LocalEnvironmentList
           environments={localEnvironments}
           expandedId={null}
@@ -154,7 +155,6 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
-        <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>
   );

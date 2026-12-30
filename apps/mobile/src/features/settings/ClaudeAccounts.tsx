@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react-native";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -164,9 +165,9 @@ export function ClaudeAccount({
           onDone={() => setEditing(false)}
         />
       ) : error ? (
-        <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
+        <ErrorText accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
           {error}
-        </Text>
+        </ErrorText>
       ) : null}
     </View>
   );
@@ -263,9 +264,9 @@ function ClaudeAccountForm({
         gt("Config folder, e.g. {path}", { path: "~/.claude-work" }),
       )}
       {error ? (
-        <Text accessibilityRole="alert" className="text-danger-foreground">
+        <ErrorText accessibilityRole="alert" className="text-danger-foreground">
           {error}
-        </Text>
+        </ErrorText>
       ) : null}
       <View className="flex-row justify-end gap-2">
         <ControlPill variant="pill" label={gt("Cancel")} disabled={pending} onPress={onDone} />

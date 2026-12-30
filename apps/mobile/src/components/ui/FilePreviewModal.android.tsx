@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
 import { useMediaActions } from "../../state/mediaActions";
 import type {
+  FilePreviewImage,
   FilePreviewImages,
   FilePreviewModalProps,
   FilePreviewViewerProps,
@@ -81,7 +82,7 @@ function DocumentPreview(props: {
   const onOpenError = useEffectEvent((error: unknown) => {
     if (props.onOpenError) props.onOpenError(error);
     else
-      Dialog.alert(
+      Dialog.error(
         gt("Could not open document"),
         gt("A compatible viewer must be installed. Check your connection and try again."),
       );
@@ -131,6 +132,7 @@ function DocumentPreview(props: {
 type ImagePreviewProps = {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
+  readonly onCropImage?: (image: FilePreviewImage) => void;
 };
 
 const ImagePreviewContext = createContext<
@@ -157,6 +159,15 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
         media={mediaActions}
         closeAccessibilityLabel={gt("Close image")}
         onClose={props.onRequestClose}
+        {...(props.onCropImage && source?.uri
+          ? {
+              cropAccessibilityLabel: gt("Crop image"),
+              onCrop: () => {
+                props.onRequestClose();
+                props.onCropImage?.(source);
+              },
+            }
+          : {})}
       />
     </View>
   );
@@ -210,8 +221,14 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const selected = source.images[source.selectedIndex]!;
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
-  if (selected.actionsSource)
-    return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
+  if (selected.actionsSource || props.onCropImage)
+    return (
+      <ImagePreview
+        source={gallery}
+        onRequestClose={props.onRequestClose}
+        {...(props.onCropImage ? { onCropImage: props.onCropImage } : {})}
+      />
+    );
   return (
     <ImageViewing
       {...imageViewingProps(gallery)}

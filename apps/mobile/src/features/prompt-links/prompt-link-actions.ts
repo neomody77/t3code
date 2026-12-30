@@ -24,7 +24,7 @@ export async function applyLinkedPromptToThreadDraft(
   try {
     await waitForComposerDraftsLoaded();
   } catch {
-    Dialog.alert(
+    Dialog.error(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
@@ -47,6 +47,6 @@ export async function applyLinkedPromptToThreadDraft(
 
 export async function copyPromptLink(prompt: string): Promise<void> {
   if (!(await tryCopyTextWithHaptic(buildNewThreadLink({ prompt }), { target: "prompt link" }))) {
-    Dialog.alert(m(msg("Could not copy")), m(msg("Try again.")));
+    Dialog.error(m(msg("Could not copy")), m(msg("Try again.")));
   }
 }

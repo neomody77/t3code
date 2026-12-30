@@ -1,6 +1,7 @@
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { useWorkspaceFileDownload } from "./useWorkspaceFileDownload";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useGT, useMessages } from "gt-react-native";
@@ -15,6 +16,7 @@ import { useFileTreeEntries } from "./useFileTreeEntries";
 import { preloadWorkspaceFileContents } from "./preload-workspace-file";
 
 export function ThreadFileNavigatorPane(props: {
+  readonly threadId: ThreadId | null;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly projectName: string;
@@ -43,6 +45,12 @@ export function ThreadFileNavigatorPane(props: {
     messages,
   );
   const { canReadFiles } = fileAccess;
+  const { download, busy } = useWorkspaceFileDownload({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    cwd: props.cwd,
+    canReadFiles,
+  });
   const entriesQuery = useFileTreeEntries({
     environmentId: props.environmentId,
     cwd: canReadFiles ? props.cwd : null,
@@ -79,6 +87,7 @@ export function ThreadFileNavigatorPane(props: {
       searchTruncated={entriesQuery.searchTruncated}
       selectedPath={props.selectedPath ?? entriesQuery.selectedPath}
       onPreviewFile={handlePreviewFile}
+      onDownloadFile={busy ? undefined : download}
       onRefresh={entriesQuery.refresh}
       onSelectFile={(path) => {
         entriesQuery.selectPath(path);

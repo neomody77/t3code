@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useIsFocused } from "@react-navigation/native";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useAudioPlayerStatus } from "expo-audio";
@@ -234,13 +235,17 @@ function InlineAudio(
           >
             <View className="h-1 bg-foreground-muted" style={{ width: `${progress * 100}%` }} />
           </View>
-          <Text className="text-xs text-foreground-muted" numberOfLines={1}>
+          <ErrorText
+            enabled={!!(error || status.error)}
+            className="text-xs text-foreground-muted"
+            numberOfLines={1}
+          >
             {error || status.error
               ? gt("Unavailable · tap play to retry")
               : busy
                 ? gt("Loading…")
                 : `${timestamp(status.currentTime)} / ${status.isLoaded ? timestamp(status.duration) : "--:--"}`}
-          </Text>
+          </ErrorText>
         </View>
       </View>
     </>

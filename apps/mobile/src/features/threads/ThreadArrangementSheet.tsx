@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -550,7 +551,10 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                               );
                             }}
                           >
-                            <Text className="text-sm text-foreground-muted">
+                            <ErrorText
+                              enabled={olderSettledShelf.failed && !olderSettledShelf.loading}
+                              className="text-sm text-foreground-muted"
+                            >
                               {olderSettledShelf.loading
                                 ? gt("Loading", { $context: "older threads are loading" })
                                 : olderSettledShelf.failed
@@ -561,7 +565,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                         count: settledCount - visibleSettled.length,
                                       },
                                     )}
-                            </Text>
+                            </ErrorText>
                           </Pressable>
                         ) : (
                           <Pressable

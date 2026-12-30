@@ -2,6 +2,7 @@ import { createContext, use, type ComponentProps } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../../components/ui/AppText";
+import { ErrorText } from "../../../components/ui/ErrorText";
 import { ListSection } from "../../../components/ui/ListSection";
 
 /**
@@ -13,6 +14,7 @@ export const SettingsSidebarContext = createContext<{ readonly selected: string 
 );
 
 export function SettingsSection(props: ComponentProps<typeof ListSection>) {
+  const Footer = props.footerError ? ErrorText : Text;
   if (!use(SettingsSidebarContext)) return <ListSection {...props} />;
   return (
     <View className="gap-1">
@@ -29,9 +31,9 @@ export function SettingsSection(props: ComponentProps<typeof ListSection>) {
       ) : null}
       <View>{props.children}</View>
       {props.footer ? (
-        <Text textRole="footnote" className="px-2 text-foreground-muted">
+        <Footer textRole="footnote" className="px-2 text-foreground-muted">
           {props.footer}
-        </Text>
+        </Footer>
       ) : null}
     </View>
   );

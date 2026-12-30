@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { Button } from "../../components/ui/Button";
 import deviceStreamScript from "@t3tools/mobile-device-stream";
 import {
@@ -14,7 +15,6 @@ import { WebView } from "react-native-webview";
 import type { DeviceStreamStatus } from "@t3tools/client-runtime/device/stream";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppText } from "../../components/ui/AppText";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import {
@@ -230,12 +230,13 @@ function DeviceStreamDocumentView({
           style={{ backgroundColor: background }}
         >
           {status === "connecting" ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
-          <AppText
+          <ErrorText
+            enabled={status === "error"}
             accessibilityLiveRegion="polite"
             className="text-center text-sm text-foreground-muted"
           >
             {status === "error" ? error : gt("Connecting to device...")}
-          </AppText>
+          </ErrorText>
           {status === "error" ? (
             <View className="items-center">
               <Button label={gt("Reconnect")} tone="secondary" onPress={onRetry} />

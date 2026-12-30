@@ -1,9 +1,9 @@
 // @effect-diagnostics globalDate:off - The tracker runs in an atom subscription, outside an Effect runtime.
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
+import { AppState, Platform } from "react-native";
 
 import { environmentThreadDetails } from "../../state/threads";
 
@@ -27,10 +27,7 @@ function latestStreamingAssistantMessage(
   return null;
 }
 
-/**
- * A new stream always ticks; growth of the same stream ticks at most once per
- * throttle window, so a fast stream reads as texture rather than a buzz.
- */
+/** A new stream ticks immediately; continued growth ticks at most every 320ms. */
 export function shouldTickStreamHaptic(input: {
   readonly previous: StreamingMessageMark | null;
   readonly latest: StreamingMessageMark | null;
@@ -44,37 +41,57 @@ export function shouldTickStreamHaptic(input: {
   return input.now - input.lastTickAt >= STREAM_HAPTIC_THROTTLE_MS;
 }
 
-const streamHapticsFamily = Atom.family((key: string) => {
-  const ref = parseThreadKey(key);
+const noStreamHaptics = Atom.make<void>(undefined).pipe(
+  Atom.withLabel("thread-stream-haptics:none"),
+);
+
+/** One focused screen owns this tracker; background transport stays subscribed elsewhere. */
+export function threadStreamHaptics(
+  ref: ScopedThreadRef | null,
+  isScreenVisible: () => boolean,
+): Atom.Atom<void> {
+  if (ref === null) return noStreamHaptics;
   return Atom.make((get) => {
-    // The first snapshot only seeds the mark: opening a thread mid-stream is silent.
+    let disposed = false;
     let seeded = false;
     let previous: StreamingMessageMark | null = null;
     let lastTickAt = 0;
-    // `subscribe`, not `get`: a rebuild per streaming tick would reset the mark.
+    const allowed = () => !disposed && AppState.currentState === "active" && isScreenVisible();
+    const lifecycle = AppState.addEventListener("change", () => {
+      // The first observed snapshot after any interruption becomes the baseline.
+      seeded = false;
+      lastTickAt = 0;
+    });
+    get.addFinalizer(() => {
+      disposed = true;
+      lifecycle.remove();
+    });
     get.subscribe(
       environmentThreadDetails.threadAtom(ref),
       (thread) => {
         const latest = latestStreamingAssistantMessage(thread);
         const now = Date.now();
-        const tick = seeded && shouldTickStreamHaptic({ previous, latest, lastTickAt, now });
-        seeded = true;
+        const eligible = allowed();
+        const tick =
+          eligible && seeded && shouldTickStreamHaptic({ previous, latest, lastTickAt, now });
+        if (eligible && !seeded) lastTickAt = now;
         previous = latest;
+        seeded = eligible;
         if (!tick) return;
+        // Check native visibility again at the actual feedback boundary.
+        if (!allowed()) {
+          seeded = false;
+          return;
+        }
         lastTickAt = now;
-        void Haptics.selectionAsync();
+        // Android's View feedback path honors the window and system touch-feedback setting.
+        const feedback =
+          Platform.OS === "android"
+            ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Text_Handle_Move)
+            : Haptics.selectionAsync();
+        void feedback.catch(() => {});
       },
       { immediate: true },
     );
-  }).pipe(Atom.withLabel(`thread-stream-haptics:${key}`));
-});
-
-// A thread without server detail (a draft) has no reply to stream.
-const noStreamHaptics = Atom.make<void>(undefined).pipe(
-  Atom.withLabel("thread-stream-haptics:none"),
-);
-
-/** Mount while the thread is on screen to tick haptics as its reply streams. */
-export function threadStreamHaptics(ref: ScopedThreadRef | null): Atom.Atom<void> {
-  return ref === null ? noStreamHaptics : streamHapticsFamily(threadKey(ref));
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`thread-stream-haptics:${ref.threadId}`));
 }

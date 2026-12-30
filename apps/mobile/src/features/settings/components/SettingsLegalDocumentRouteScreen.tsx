@@ -1,3 +1,4 @@
+import { ErrorText } from "../../../components/ui/ErrorText";
 import { T, useGT } from "gt-react-native";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { useNavigation } from "@react-navigation/native";
@@ -64,9 +65,12 @@ export function SettingsLegalDocumentRouteScreen({
             <Text className="text-center font-t3-bold text-lg text-foreground">
               {gt("Couldn't load the {document}", { document: documentName.toLowerCase() })}
             </Text>
-            <Text selectable className="text-center text-sm leading-normal text-foreground-muted">
+            <ErrorText
+              selectable
+              className="text-center text-sm leading-normal text-foreground-muted"
+            >
               {loadError}
-            </Text>
+            </ErrorText>
           </View>
           <View className="w-full max-w-[320px] gap-2">
             <Button

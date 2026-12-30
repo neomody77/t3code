@@ -17,6 +17,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { AppText } from "./AppText";
+import { ErrorText } from "./ErrorText";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
 import { useControlTheme } from "./useControlTheme";
@@ -25,6 +26,7 @@ import { AppActivityIndicator } from "./AppActivityIndicator";
 import { SymbolView } from "./AppSymbol";
 
 export type ToastProps = {
+  readonly threadId?: string | null;
   readonly message: string;
   readonly description?: string;
   readonly singleLine?: boolean;
@@ -55,6 +57,13 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
     props.singleLine && props.description
       ? `${props.message}: ${props.description}`
       : props.message;
+  const copyText = props.singleLine
+    ? message
+    : props.description
+      ? `${props.message}\n${props.description}`
+      : props.message;
+  const Message = props.tone === "danger" ? ErrorText : AppText;
+  const copyProps = props.tone === "danger" ? { copyText, threadId: props.threadId ?? null } : {};
   const action = props.action ? (
     <Button
       label={props.action.label}
@@ -93,18 +102,19 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           />
         )}
         <View className="min-w-0 flex-1" accessibilityLiveRegion="polite">
-          <AppText
+          <Message
+            {...copyProps}
             textRole="footnote"
             className="font-t3-semibold"
             numberOfLines={props.singleLine ? 1 : undefined}
             accessibilityLabel={props.singleLine ? message : undefined}
           >
             {message}
-          </AppText>
+          </Message>
           {props.description && !props.singleLine ? (
-            <AppText textRole="label" className="text-foreground-muted">
+            <Message {...copyProps} textRole="label" className="text-foreground-muted">
               {props.description}
-            </AppText>
+            </Message>
           ) : null}
         </View>
         {inlineAction && action ? <View className="self-center">{action}</View> : null}

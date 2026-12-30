@@ -5,6 +5,7 @@ import { SymbolView } from "./AppSymbol";
 import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
 import { RadioIndicator } from "./RadioIndicator";
 import { RowPressable } from "./RowPressable";
+import { useErrorCopy } from "./useErrorCopy";
 
 export function ListRow(
   props: ListRowContentProps & {
@@ -14,6 +15,7 @@ export function ListRow(
   },
 ) {
   const rippleStyle = useResolveClassNames("bg-subtle-strong");
+  const errorCopy = useErrorCopy(props.description ?? "");
   return (
     <RowPressable
       accessibilityRole="button"
@@ -24,6 +26,16 @@ export function ListRow(
       }}
       disabled={props.disabled}
       onPress={props.onPress}
+      {...(props.descriptionError && props.description
+        ? {
+            onLongPress: errorCopy.copy,
+            accessibilityHint: errorCopy.hint,
+            accessibilityActions: [{ name: "copy", label: errorCopy.label }],
+            onAccessibilityAction: (event) => {
+              if (event.nativeEvent.actionName === "copy") errorCopy.copy();
+            },
+          }
+        : {})}
       android_ripple={{ color: rippleStyle.backgroundColor }}
       unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
       className="bg-grouped-card"

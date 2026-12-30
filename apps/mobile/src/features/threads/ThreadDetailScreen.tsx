@@ -1,3 +1,4 @@
+import { devicePanelEnabled, hostedBrowserEnabled } from "../../lib/coreWorkbench";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -70,7 +71,6 @@ import {
   presentPendingBackgroundWork,
   presentProviderGoal,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { resolveSubagentPillSegment } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   formatModelSelectionEffort,
   type ProviderSubagentStatus,
@@ -213,7 +213,7 @@ import {
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
-import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
+import { useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
@@ -435,7 +435,9 @@ function ThreadDetailBody(
   const { session: voiceInputSession } = useGlobalVoiceInput();
   const reportedModelSelection = useThreadReportedModelSelection(props.selectedThreadDetailRef);
   const deviceState = useEnvironmentQuery(
-    deviceEnvironment.state({ environmentId: props.environmentId, input: {} }),
+    devicePanelEnabled
+      ? deviceEnvironment.state({ environmentId: props.environmentId, input: {} })
+      : null,
   );
   const devicePreviews = threadDevicePreviews(deviceState.data, props.selectedThread.id);
   const openDevicePreview = () => {
@@ -456,7 +458,9 @@ function ThreadDetailBody(
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
     enabled:
-      !props.draftMode && props.serverConfig?.environment.capabilities.serverBrowser === true,
+      hostedBrowserEnabled &&
+      !props.draftMode &&
+      props.serverConfig?.environment.capabilities.serverBrowser === true,
   });
   const openBrowserPreview = (tabId?: string) => {
     Keyboard.dismiss();
@@ -516,8 +520,7 @@ function ThreadDetailBody(
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
   const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
-  const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
-  const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
+  const hasSubagents = useThreadHasSubagents(props.selectedThreadDetailRef);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
@@ -593,7 +596,8 @@ function ThreadDetailBody(
     });
     setForceStoppingKey((current) => (current === threadKey ? null : current));
     if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) Dialog.alert(gt("Could not force stop the agent"));
+      if (!isAtomCommandInterrupted(result))
+        Dialog.threadError(props.selectedThread.id, gt("Could not force stop the agent"));
       return;
     }
     const others = result.value.sharedWithThreadIds.length;
@@ -716,7 +720,8 @@ function ThreadDetailBody(
     );
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.threadError(
+        props.selectedThread.id,
         gt("Could not update thread"),
         errorDisplayMessage(error, m) ?? gt("Try again."),
       );
@@ -730,7 +735,8 @@ function ThreadDetailBody(
     try {
       await props.onSendCommand(command);
     } catch (error) {
-      Dialog.alert(
+      Dialog.threadError(
+        props.selectedThread.id,
         gt("Could not update goal"),
         error instanceof Error ? error.message : gt("Try again."),
       );
@@ -921,7 +927,6 @@ function ThreadDetailBody(
   const showFloatingStatus =
     showWorkingControl ||
     queuedCount > 0 ||
-    agentsSegment !== null ||
     devicePreviews.length > 0 ||
     browserTabs.tabs.length > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
@@ -1279,7 +1284,24 @@ function ThreadDetailBody(
       ? null
       : { width: Math.max(0, columnWidth - controlInsets.left - controlInsets.right) };
   const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
-  useAtomMount(threadStreamHaptics(props.selectedThreadDetailRef));
+  const hapticEnvironmentId = props.selectedThreadDetailRef?.environmentId;
+  const hapticThreadId = props.selectedThreadDetailRef?.threadId;
+  useFocusEffect(
+    useCallback(() => {
+      if (hapticEnvironmentId === undefined || hapticThreadId === undefined) return;
+      let mounted = true;
+      const stop = appAtomRegistry.mount(
+        threadStreamHaptics(
+          { environmentId: hapticEnvironmentId, threadId: hapticThreadId },
+          () => mounted && navigation.isFocused(),
+        ),
+      );
+      return () => {
+        mounted = false;
+        stop();
+      };
+    }, [hapticEnvironmentId, hapticThreadId, navigation]),
+  );
   const selectedProviderSkills = (() => {
     const provider = props.serverConfig?.providers.find(
       (candidate) => candidate.instanceId === selectedInstanceId,
@@ -1395,7 +1417,8 @@ function ThreadDetailBody(
     const edited = await settlePromise(() => editPendingThreadMessage(message));
     if (AsyncResult.isFailure(edited)) {
       const error = squashAtomCommandFailure(edited);
-      Dialog.alert(
+      Dialog.threadError(
+        message.threadId,
         gt("Could not edit message"),
         errorDisplayMessage(error, m) ?? gt("Please try again."),
       );
@@ -1431,7 +1454,8 @@ function ThreadDetailBody(
     const value = `${prefix}${serializeAssistantCitation(citation)} `;
     const text = target.text.slice(0, target.start) + value + target.text.slice(target.end);
     if (!assistantCitationDraftWithinLimit(text)) {
-      Dialog.alert(
+      Dialog.threadError(
+        props.selectedThread.id,
         gt("Could not add quote"),
         gt(
           "This quote would make the message too long to send. Shorten the draft or select less text.",
@@ -1525,6 +1549,7 @@ function ThreadDetailBody(
             resetKeys={[props.threadCwd]}
             renderFallback={(fallback) => (
               <RenderFailureView
+                threadId={props.selectedThread.id}
                 {...fallback}
                 title={gt("The conversation couldn't be displayed")}
                 bottomInset={estimatedOverlayHeight}
@@ -1540,6 +1565,18 @@ function ThreadDetailBody(
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
                   feed={props.selectedThreadFeed}
+                  childThreadInputs={childThreadInputs}
+                  onOpenAgents={
+                    hasSubagents
+                      ? () => {
+                          Keyboard.dismiss();
+                          navigation.navigate("ThreadAgents", {
+                            environmentId: props.environmentId,
+                            threadId: props.selectedThread.id,
+                          });
+                        }
+                      : undefined
+                  }
                   pendingHandoff={props.pendingHandoff}
                   statusLines={statusLines}
                   worktreeSetup={props.worktreeSetup}
@@ -1689,14 +1726,6 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
-                    agents={agentsSegment}
-                    onOpenAgents={() => {
-                      Keyboard.dismiss();
-                      navigation.navigate("ThreadAgents", {
-                        environmentId: props.environmentId,
-                        threadId: props.selectedThread.id,
-                      });
-                    }}
                     queuedCount={queuedCount}
                     onOpenQueue={() => {
                       Keyboard.dismiss();
@@ -1777,6 +1806,7 @@ function ThreadDetailBody(
                         exiting={FadeOut.duration(120)}
                       >
                         <ComposerErrorNotice
+                          threadId={props.selectedThread.id}
                           message={composerError}
                           onDismiss={() => clearThreadComposerError(selectedThreadKey)}
                         />
@@ -1806,6 +1836,7 @@ function ThreadDetailBody(
                         exiting={FadeOut.duration(140)}
                       >
                         <ThreadCreationFailedCard
+                          threadId={props.selectedThread.id}
                           reason={props.creationState.reason}
                           onEditTask={props.creationState.onEditTask}
                         />

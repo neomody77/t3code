@@ -219,7 +219,7 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
     try {
       commit();
     } catch {
-      Dialog.alert(
+      Dialog.error(
         gt("Could not enable cloud dictation"),
         gt("Check device storage and choose the provider again."),
       );
@@ -256,7 +256,7 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
       await runSpeech(setCloudSpeechKey(connection, provider, value));
     } catch {
       setSaving(false);
-      Dialog.alert(
+      Dialog.error(
         gt("Could not update the API key"),
         gt("Check the environment connection and your settings permissions."),
       );

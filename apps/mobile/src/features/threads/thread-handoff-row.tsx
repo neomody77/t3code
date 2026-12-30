@@ -96,6 +96,7 @@ export function ThreadHandoffRow(props: {
   const color = item.status === "failed" ? "#e11d48" : props.iconColor;
   return (
     <ThreadHandoffDivider
+      threadId={props.projectedItem.sourceThreadId}
       environmentId={props.environmentId}
       endpoints={endpoints}
       iconColor={color}
@@ -107,6 +108,7 @@ export function ThreadHandoffRow(props: {
 }
 
 export function ThreadHandoffDivider(props: {
+  threadId?: string;
   environmentId: EnvironmentId;
   endpoints: HandoffEndpoints;
   iconColor: ColorValue;
@@ -135,6 +137,7 @@ export function ThreadHandoffDivider(props: {
   };
   return (
     <ThreadContextDivider
+      threadId={props.threadId}
       label={props.label}
       icon="arrow.left.arrow.right"
       iconColor={props.iconColor}

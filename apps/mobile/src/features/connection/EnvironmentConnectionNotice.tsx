@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -127,7 +128,14 @@ export function EnvironmentConnectionNotice(props: {
             m,
           )}
         </Text>
-        <Text className="text-center text-sm leading-normal text-foreground-muted">
+        <ErrorText
+          enabled={
+            !!connectionErrorText(props.connection, m) ||
+            ["error", "offline", "unsupported"].includes(props.connection.phase)
+          }
+          copyText={`${noticeDetail(props.connection.phase, props.resource, connectionErrorText(props.connection, m), props.connection.awaitingApproval === true, m)}${props.connection.traceId ? ` ${gt("Trace ID:")} ${props.connection.traceId}` : ""}`}
+          className="text-center text-sm leading-normal text-foreground-muted"
+        >
           {noticeDetail(
             props.connection.phase,
             props.resource,
@@ -138,7 +146,7 @@ export function EnvironmentConnectionNotice(props: {
           {props.connection.traceId ? (
             <ConnectionTraceId traceId={props.connection.traceId} />
           ) : null}
-        </Text>
+        </ErrorText>
 
         {props.connection.phase !== "offline" && props.connection.phase !== "unsupported" ? (
           <View className="mt-1">

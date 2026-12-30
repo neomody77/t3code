@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -158,7 +159,9 @@ function CloudEnvironmentRowsContent(
           <Text className="text-base font-t3-bold text-foreground">
             {gt("Could not load {product} environments", { product: "T3 Connect" })}
           </Text>
-          <Text className="text-sm text-foreground-muted">{controller.relayDiscovery.error}</Text>
+          <ErrorText className="text-sm text-foreground-muted">
+            {controller.relayDiscovery.error}
+          </ErrorText>
           {controller.relayDiscovery.errorTraceId ? (
             <CopyTraceIdButton traceId={controller.relayDiscovery.errorTraceId} />
           ) : null}
@@ -388,7 +391,9 @@ function CloudEnvironmentRowShell(props: {
             : {})}
           className="min-w-0 flex-row items-start gap-1"
         >
-          <Text
+          <ErrorText
+            enabled={!!props.connectionError || props.connectionState === "unsupported"}
+            copyText={measuredErrorText}
             className={cn("min-w-0 flex-1 text-xs", statusClassName)}
             numberOfLines={isErrorExpanded ? undefined : 1}
           >
@@ -404,7 +409,7 @@ function CloudEnvironmentRowShell(props: {
                 activation="longPress"
               />
             ) : null}
-          </Text>
+          </ErrorText>
           {errorCanExpand ? (
             <SymbolView
               name="chevron.down"

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { Button } from "../../components/ui/Button";
 import { projectCloneDisplayName, type ProjectCloneSnapshot } from "@t3tools/contracts";
 import { projectCloneProgressSummary } from "@t3tools/client-runtime/contract-labels";
@@ -44,7 +45,8 @@ export function ProjectCloneBanner(props: {
         cancelled ? "border-warning-border bg-warning" : "border-danger-border bg-danger",
       )}
     >
-      <Text
+      <ErrorText
+        enabled={!cancelled}
         className={cn(
           "font-t3-medium text-sm",
           cancelled ? "text-warning-foreground" : "text-danger-foreground",
@@ -54,11 +56,11 @@ export function ProjectCloneBanner(props: {
         {cancelled
           ? gt("Cancelled cloning {name}", { name })
           : gt("Failed to clone {name}", { name })}
-      </Text>
+      </ErrorText>
       {clone.error ? (
-        <Text className="mt-0.5 text-xs text-danger-foreground" numberOfLines={3}>
+        <ErrorText className="mt-0.5 text-xs text-danger-foreground" numberOfLines={3}>
           {clone.error}
-        </Text>
+        </ErrorText>
       ) : null}
       <View className="mt-2 flex-row justify-end gap-2">
         <BannerAction label={gt("Remove project")} onPress={props.onRemove} />

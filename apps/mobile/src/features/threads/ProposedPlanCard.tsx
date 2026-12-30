@@ -53,7 +53,7 @@ export function ProposedPlanCard(props: {
       Dialog.alert(gt("Plan saved to workspace"), result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(gt("Could not save plan"), errorDisplayMessage(error, m) ?? String(error));
+      Dialog.error(gt("Could not save plan"), errorDisplayMessage(error, m) ?? String(error));
     }
   };
 

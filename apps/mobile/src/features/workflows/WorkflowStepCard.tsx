@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
@@ -24,7 +25,7 @@ import { useEnvironments } from "../../state/environments";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  Dialog.alert(title, String(squashAtomCommandFailure(result)));
+  Dialog.error(title, String(squashAtomCommandFailure(result)));
 }
 
 /** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */
@@ -121,7 +122,7 @@ export function BeatCard(props: {
         <Text className="text-sm text-foreground">{plain(summary.said)}</Text>
       )}
       {beat.status === "failed" && beat.detail !== null ? (
-        <Text className="text-sm text-danger-foreground">{beat.detail}</Text>
+        <ErrorText className="text-sm text-danger-foreground">{beat.detail}</ErrorText>
       ) : null}
       {answer === null ? <Facts facts={summary.facts} /> : null}
       {thread === null && child === null ? null : (

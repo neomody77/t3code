@@ -437,7 +437,7 @@ export function ComposerContextSheet(props: {
             onPress={() => {
               props.onClose();
               void openPullRequest(pullRequestUrl).catch(() =>
-                Dialog.alert(
+                Dialog.error(
                   gt(
                     "Could not open {term, select, mr {merge request} cr {change request} other {pull request}}",
                     { term },

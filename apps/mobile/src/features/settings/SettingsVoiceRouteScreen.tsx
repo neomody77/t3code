@@ -125,7 +125,7 @@ function saveDestination(id: EnvironmentId | null) {
   try {
     chooseVoiceDestination(id);
   } catch {
-    Dialog.alert(
+    Dialog.error(
       m(msg("Could not save transcription choice")),
       m(
         msg(

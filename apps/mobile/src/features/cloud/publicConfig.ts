@@ -57,13 +57,15 @@ function normalizeSecureUrl(value: unknown): string | null {
 }
 
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
+  // Fork builds stay independent even when an installed manifest contains upstream cloud config.
+  const accountConfig = process.env.EXPO_PUBLIC_T3_ACCOUNT_ENABLED === "1" ? extra : undefined;
   return {
     clerk: {
-      publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),
-      jwtTemplate: trimNonEmpty(extra?.clerk?.jwtTemplate),
+      publishableKey: trimNonEmpty(accountConfig?.clerk?.publishableKey),
+      jwtTemplate: trimNonEmpty(accountConfig?.clerk?.jwtTemplate),
     },
     relay: {
-      url: normalizeSecureRelayUrl(trimNonEmpty(extra?.relay?.url) ?? ""),
+      url: normalizeSecureRelayUrl(trimNonEmpty(accountConfig?.relay?.url) ?? ""),
     },
     observability: {
       tracesUrl: normalizeSecureUrl(extra?.observability?.tracesUrl),

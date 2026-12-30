@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
@@ -294,7 +295,7 @@ export function NewTaskBranchPickerRouteScreen() {
       selectingBranchNameRef.current = null;
       if (navigation.isFocused() && !isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        Dialog.alert(
+        Dialog.error(
           gt("Could not switch branch"),
           errorDisplayMessage(error, m) ?? gt("The branch could not be checked out."),
         );
@@ -537,7 +538,10 @@ export function BranchPickerScreen(props: {
           }}
         >
           {props.loading ? <AppActivityIndicator /> : null}
-          <Text className="text-center text-sm text-foreground-muted">
+          <ErrorText
+            enabled={!!props.error && !props.loading}
+            className="text-center text-sm text-foreground-muted"
+          >
             {props.loading
               ? gt("Loading branches…")
               : props.error
@@ -545,7 +549,7 @@ export function BranchPickerScreen(props: {
                 : props.query
                   ? gt("No matching branches")
                   : gt("No branches available")}
-          </Text>
+          </ErrorText>
           {!props.loading && props.error ? (
             <View className="self-center">
               <Button label={gt("Try again")} tone="secondary" onPress={props.onRefresh} />

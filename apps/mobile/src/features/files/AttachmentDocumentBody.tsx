@@ -45,6 +45,7 @@ export function AttachmentDocumentBody(props: {
     return (
       <View className="flex-1 items-center justify-center bg-sheet px-6">
         <EmptyState
+          error={true}
           title={gt("File unavailable")}
           detail={document.error}
           actionLabel={gt("Try again")}
@@ -100,6 +101,7 @@ export function AttachmentDocumentBody(props: {
   return (
     <View className="flex-1 items-center justify-center bg-sheet px-6">
       <EmptyState
+        error={true}
         title={gt("No preview for this file")}
         detail={
           props.nativeError ??

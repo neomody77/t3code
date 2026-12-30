@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -163,9 +164,9 @@ export function SettingsClientStorageRouteScreen() {
             </T>
           </Text>
           {AsyncResult.isFailure(summaryResult) || AsyncResult.isFailure(clearResult) ? (
-            <Text selectable className="px-2 text-sm text-danger-foreground">
-              <T>Client storage is temporarily unavailable. Try again after restarting the app.</T>
-            </Text>
+            <ErrorText selectable className="px-2 text-sm text-danger-foreground">
+              {gt("Client storage is temporarily unavailable. Try again after restarting the app.")}
+            </ErrorText>
           ) : null}
         </View>
       </ScrollView>

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   workflowAgentSummary,
   workflowAnswer,
@@ -176,7 +177,8 @@ function TimelineRow(props: {
           {props.name}
         </Text>
         {props.aside === null ? null : (
-          <Text
+          <ErrorText
+            enabled={props.asideFailed === true}
             numberOfLines={1}
             className={cn(
               "min-w-0 flex-1 text-xs",
@@ -184,7 +186,7 @@ function TimelineRow(props: {
             )}
           >
             {props.aside}
-          </Text>
+          </ErrorText>
         )}
       </View>
       {props.verb === null ? null : (

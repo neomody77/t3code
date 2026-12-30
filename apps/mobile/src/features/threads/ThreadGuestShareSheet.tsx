@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -106,7 +107,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
 
   const copy = async (url: string) => {
     if (!(await tryCopyTextWithHaptic(url, { target: "guest link" }))) {
-      Dialog.alert(gt("Could not copy"), gt("Try again."));
+      Dialog.threadError(threadId, gt("Could not copy"), gt("Try again."));
       return;
     }
     setCopiedAtMs(Date.now());
@@ -116,7 +117,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     // Android ignores `url`; iOS turns a `message` URL into plain text instead of a link preview.
     Share.share(Platform.OS === "ios" ? { url } : { message: url }).catch((cause: unknown) => {
       console.error("Failed to share guest link.", cause);
-      Dialog.alert(gt("Could not share the link"), gt("Copy it instead."));
+      Dialog.threadError(threadId, gt("Could not share the link"), gt("Copy it instead."));
     });
   };
 
@@ -193,11 +194,15 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
           </View>
           <View className="gap-1.5">
             {!threadLoaded ? (
-              <Text className="text-sm text-foreground-muted">
+              <ErrorText
+                threadId={threadId}
+                enabled={threadDeleted || !!threadLoadError}
+                className="text-sm text-foreground-muted"
+              >
                 {threadDeleted
                   ? gt("This thread was deleted.")
                   : (threadLoadError ?? gt("Checking for an active link…"))}
-              </Text>
+              </ErrorText>
             ) : activeShare !== null ? (
               <Text className="text-sm text-foreground">
                 {gt("A guest link is active. A new link ends the current one.")}
@@ -211,9 +216,13 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               <Text className="text-sm text-foreground-muted">{m(PENDING_MESSAGES_NOTICE)}</Text>
             ) : null}
             {state.status === "failed" ? (
-              <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+              <ErrorText
+                threadId={threadId}
+                accessibilityRole="alert"
+                className="text-sm text-danger-foreground"
+              >
                 {state.message}
-              </Text>
+              </ErrorText>
             ) : null}
           </View>
           <Button

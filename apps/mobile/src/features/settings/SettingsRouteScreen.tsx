@@ -16,6 +16,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useAuth, useUser } from "@clerk/expo";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
+import { useAtomValue } from "@effect/atom-react";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
@@ -25,6 +26,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection, SettingsSidebarContext } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
@@ -228,7 +230,28 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const navigation = useNavigation();
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const pluginPageRows: SettingsListRow[] = [...serverConfigs.entries()].flatMap(
+    ([environmentId, config]) =>
+      (config.plugins ?? [])
+        .filter((plugin) => plugin.enabled)
+        .flatMap((plugin) =>
+          plugin.sidebarPages.map((page) => ({
+            id: `plugin:${environmentId}:${plugin.id}:${page.id}`,
+            icon: "doc.text" as const,
+            label: page.title,
+            onPress: () =>
+              navigation.navigate("PluginPage", {
+                environmentId: String(environmentId),
+                pluginId: plugin.id,
+                pageId: page.id,
+                title: page.title,
+              }),
+          })),
+        ),
+  );
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
@@ -264,7 +287,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
           ? [page("SettingsNavigation", "line.3.horizontal", gt("Navigation tabs"))]
           : []),
         page("SettingsKeyboard", "keyboard", gt("Keyboard")),
-        page("SettingsVoice", "mic", gt("Voice")),
       ],
     },
     {
@@ -272,7 +294,6 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt("Providers")),
         serverPage("SettingsThreads", "text.bubble", gt("Threads")),
-        page("SettingsScheduledTasks", "clock", gt("Scheduled tasks")),
       ],
     },
     {
@@ -284,18 +305,18 @@ function useSettingsIndexSections(): SettingsListSection[] {
           gt("Projects"),
           selectedProjectKey !== null ? { value: projectLabel } : undefined,
         ),
-        serverPage(
-          "SettingsEnvironmentSourceControl",
-          "arrow.triangle.branch",
-          gt("Source control & issues"),
-        ),
-        serverPage("SettingsWorktrees", "square.on.square", gt("Worktrees")),
+      ],
+    },
+    {
+      title: gt("Plugins"),
+      rows: [
+        ...pluginPageRows,
+        page("SettingsPlugins", "square.grid.2x2", gt("Plugins")),
       ],
     },
     {
       rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt("Maintenance")),
-        page("SettingsLabs", "flask", gt("Labs")),
         page("SettingsAbout", "info.circle", gt("About")),
         page("SettingsArchive", "archivebox", gt("Archive")),
       ],

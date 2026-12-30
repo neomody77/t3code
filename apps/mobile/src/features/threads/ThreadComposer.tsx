@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -30,8 +31,15 @@ import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Keyboard, Platform, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
+import { cropDraftComposerImageAttachment } from "../../lib/composerImageCrop";
+import type { DraftComposerImageAttachment } from "../../lib/composerImages";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
-import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import {
+  FilePreviewModal,
+  type FilePreviewSource,
+} from "../../components/ui/FilePreviewModal";
+import type { FilePreviewImage } from "../../components/ui/FilePreviewModal.types";
+import { requestImageCrop } from "../../state/image-crop-modal";
 import {
   composerAttachmentUploadBlockReason,
   composerAttachmentsStillUploading,
@@ -45,6 +53,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   getComposerDraftSnapshot,
   setComposerDraftText,
+  replaceComposerDraftAttachment,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
   useComposerDraft,
@@ -132,6 +141,30 @@ export const COMPOSER_COLLAPSED_CHROME = 60;
 export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
+
+async function cropAndReplaceDraftImage(
+  draftKey: string,
+  attachment: DraftComposerImageAttachment,
+  failureTitle: string,
+): Promise<void> {
+  const sourceUri = attachment.fileUri ?? attachment.dataUrl ?? attachment.previewUri;
+  if (!sourceUri || attachment.mimeType.toLowerCase() === "image/gif") return;
+  const selection = await requestImageCrop({
+    uri: sourceUri,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+  });
+  if (selection === null || !selection.modified) return;
+  try {
+    const cropped = await cropDraftComposerImageAttachment(attachment, selection);
+    replaceComposerDraftAttachment(draftKey, attachment.id, cropped);
+  } catch (error) {
+    Dialog.error(
+      failureTitle,
+      error instanceof Error && error.message.trim() ? error.message : "Could not crop image.",
+    );
+  }
+}
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
@@ -406,7 +439,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     );
     onShowUsageLimits(report);
     if (!report) {
-      Dialog.alert(
+      Dialog.error(
         gt("Usage limits unavailable"),
         gt("This provider does not currently report limits."),
       );
@@ -665,6 +698,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             attachments={stripAttachments}
             pendingImageCount={pendingNativeImageCount}
             onRemove={isSubmissionLocked ? () => undefined : props.onRemoveDraftImage}
+            onCropImage={
+              isSubmissionLocked
+                ? undefined
+                : (attachment) => {
+                    void cropAndReplaceDraftImage(
+                      composerDraftKey,
+                      attachment,
+                      gt("Could not crop image"),
+                    );
+                  }
+            }
             onPressPreview={isSubmissionLocked ? undefined : onPressPreview}
             onPressVideo={isSubmissionLocked ? undefined : onPressVideo}
             onPressDocument={
@@ -769,7 +813,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         {selectedProviderStatus?.compatibilityAdvisory?.message &&
         (selectedProviderStatus.compatibilityAdvisory.status === "unsupported" ||
           selectedProviderStatus.compatibilityAdvisory.status === "broken") ? (
-          <Text
+          <ErrorText
+            enabled={selectedProviderStatus.compatibilityAdvisory.status === "broken"}
             accessibilityRole={
               selectedProviderStatus.compatibilityAdvisory.status === "broken" ? "alert" : undefined
             }
@@ -785,7 +830,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }
           >
             {selectedProviderStatus.compatibilityAdvisory.message}
-          </Text>
+          </ErrorText>
         ) : null}
         {modelUnavailable ? (
           <Button
@@ -817,12 +862,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 tintColorClassName="accent-warning-foreground"
                 type="monochrome"
               />
-              <Text
+              <ErrorText
+                threadId={props.selectedThread.id}
                 accessibilityRole="alert"
                 className="min-w-0 flex-1 text-xs text-warning-foreground"
               >
                 {attachmentBlockReason}
-              </Text>
+              </ErrorText>
             </View>
           ) : null}
           <View
@@ -972,7 +1018,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       } else if (!wouldExceedInputLimit) {
                         insertPaste();
                       } else {
-                        Dialog.alert(
+                        Dialog.threadError(
+                          props.selectedThread.id,
                           gt("Pasted text is too large for this message"),
                           gt("Remove some text or an attachment, then paste again."),
                         );
@@ -1157,7 +1204,26 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       </Animated.View>
 
       <VideoPreviewModal source={previewVideo} onRequestClose={closePreview} />
-      <FilePreviewModal source={previewFile} onRequestClose={closePreview} />
+      <FilePreviewModal
+        source={previewFile}
+        onRequestClose={closePreview}
+        onCropImage={
+          isSubmissionLocked
+            ? undefined
+            : (image: FilePreviewImage) => {
+                const match = draftAttachments.find(
+                  (candidate) =>
+                    candidate.type === "image" &&
+                    (image.sourceIdentifier === `draft-image:${candidate.id}` ||
+                      (image.name !== undefined && candidate.name === image.name)),
+                );
+                if (match && match.type === "image") {
+                  wasExpandedBeforePreviewRef.current = false;
+                  void cropAndReplaceDraftImage(composerDraftKey, match, gt("Could not crop image"));
+                }
+              }
+        }
+      />
     </Animated.View>
   );
 };

@@ -45,7 +45,7 @@ export function usePullRequestDescription(
     setDraft((current) => settleDescriptionSave(current, detail.url, saved));
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
-      Dialog.alert(
+      Dialog.error(
         gt("Could not save the description"),
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)

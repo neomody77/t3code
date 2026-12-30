@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
@@ -116,7 +117,7 @@ export function T3ConnectProfilePage() {
       traceId,
       cause,
     });
-    Dialog.alert(
+    Dialog.error(
       gt("Could not deregister server"),
       traceId ? gt("{message}\n\nTrace ID: {traceId}", { message, traceId }) : message,
       traceId
@@ -170,6 +171,7 @@ export function T3ConnectProfilePage() {
           <ClerkRow
             title={gt("Could not load {product} environments", { product: "T3 Connect" })}
             subtitle={environmentsState.error}
+            error
           />
           {errorTraceId ? (
             <ClerkButtonRow
@@ -258,6 +260,7 @@ function ClerkSectionHeader(props: { readonly children: string }) {
 function ClerkRow(props: {
   readonly title: string;
   readonly subtitle: string;
+  readonly error?: boolean;
   readonly accessory?: ReactNode;
 }) {
   return (
@@ -269,9 +272,13 @@ function ClerkRow(props: {
         <Text className="min-h-[22px] text-base text-clerk-foreground" numberOfLines={1}>
           {props.title}
         </Text>
-        <Text className="min-h-5 text-sm text-clerk-foreground-muted" numberOfLines={2}>
+        <ErrorText
+          enabled={props.error === true}
+          className="min-h-5 text-sm text-clerk-foreground-muted"
+          numberOfLines={2}
+        >
           {props.subtitle}
-        </Text>
+        </ErrorText>
       </View>
       {props.accessory}
     </View>

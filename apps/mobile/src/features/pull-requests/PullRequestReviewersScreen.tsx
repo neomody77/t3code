@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { AppBar, type AppBarSearch } from "../../components/ui/AppBar";
@@ -186,7 +187,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           if (!AsyncResult.isFailure(response)) return;
           const cause = squashAtomCommandFailure(response);
           const logins = people.map((person) => person.login).join(", ");
-          Dialog.alert(
+          Dialog.error(
             requested
               ? gt("Couldn't request a review from {logins}", { logins })
               : gt("Couldn't remove the review request from {logins}", { logins }),
@@ -313,6 +314,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             ) : (
               <View className="px-4 py-6">
                 <EmptyState
+                  error={!!queryError}
                   title={
                     queryError
                       ? gt("Couldn't load reviewers")
@@ -336,9 +338,12 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
           }
           ListFooterComponent={
             view.truncation ? (
-              <Text className="px-4 py-4 text-xs text-foreground-muted">
+              <ErrorText
+                enabled={!!view.searchError}
+                className="px-4 py-4 text-xs text-foreground-muted"
+              >
                 {TRUNCATED_LABELS[view.truncation](view.searchError, m)}
-              </Text>
+              </ErrorText>
             ) : undefined
           }
         />
@@ -353,13 +358,13 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
             detail.isPending ? (
               <AppActivityIndicator />
             ) : (
-              <Text className="text-danger-foreground">
+              <ErrorText className="text-danger-foreground">
                 {detail.error ??
                   gt(
                     "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}.",
                     { term },
                   )}
-              </Text>
+              </ErrorText>
             )
           ) : (
             <>
@@ -390,9 +395,9 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                 onPress={() => void update({ id: query.trim(), kind: "user", isRequested: true })}
               />
               {error ? (
-                <Text selectable className="text-danger-foreground">
+                <ErrorText selectable className="text-danger-foreground">
                   {error}
-                </Text>
+                </ErrorText>
               ) : null}
             </>
           )}

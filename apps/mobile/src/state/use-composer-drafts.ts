@@ -1547,6 +1547,47 @@ export function replaceComposerDraftAttachments(
   );
 }
 
+export function replaceComposerDraftAttachment(
+  draftKey: string,
+  previousAttachmentId: string,
+  nextAttachment: DraftComposerAttachment,
+): void {
+  let replaced: DraftComposerAttachment | null = null;
+  let found = false;
+  updateComposerDrafts((current) => {
+    const existing = normalizeDraft(current[draftKey]);
+    const index = existing.attachments.findIndex((item) => item.id === previousAttachmentId);
+    if (index < 0) return current;
+    found = true;
+    replaced = existing.attachments[index] ?? null;
+    const attachments = existing.attachments.map((item, idx) =>
+      idx === index ? nextAttachment : item,
+    );
+    const context = existing.context
+      ? {
+          ...existing.context,
+          records: existing.context.records.map((record) =>
+            "attachmentId" in record && record.attachmentId === previousAttachmentId
+              ? { ...record, attachmentId: nextAttachment.id }
+              : record,
+          ),
+        }
+      : existing.context;
+    return withComposerDraft(current, draftKey, {
+      ...existing,
+      context,
+      attachments,
+    });
+  });
+  if (!found) {
+    scheduleUnusedComposerAttachmentCleanup([nextAttachment]);
+    return;
+  }
+  if (replaced !== null) {
+    scheduleUnusedComposerAttachmentCleanup([replaced]);
+  }
+}
+
 export function removeComposerDraftAttachment(draftKey: string, imageId: string): void {
   const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
   updateComposerDrafts((current) => {

@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "./ui/Dialog";
 import { ComposerContextId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react-native";
@@ -14,6 +15,7 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
+import { collectWikiLinks } from "@t3tools/shared/wikiLinks";
 import { AssistantCitationSheet } from "./AssistantCitationSheet";
 import { ComposerEditor as NativeComposerEditor } from "../native/T3ComposerEditor";
 import type { ComposerEditorProps as NativeComposerEditorProps } from "../native/T3ComposerEditor";
@@ -70,6 +72,7 @@ export function ComposerEditor({
   ...props
 }: ComposerEditorProps) {
   const gt = useGT();
+  const navigation = useNavigation();
   const draft = useComposerDraft(draftKey ?? null);
   const readResetGeneration = useComposerDraftResetGeneration(draftKey ?? null);
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -127,7 +130,7 @@ export function ComposerEditor({
         return;
       }
       if (!insertComposerDraftContext(draftKey, result, insertion)) {
-        Dialog.alert(
+        Dialog.error(
           gt("Could not paste context"),
           gt("Remove some attachments or context items from the draft, then paste again."),
         );
@@ -151,7 +154,7 @@ export function ComposerEditor({
           ),
         );
       if (warnings.length > 0)
-        Dialog.alert(
+        Dialog.error(
           gt("Some context is unavailable"),
           [...warnings, gt("Those references are marked unavailable.")].join("\n\n"),
         );
@@ -160,7 +163,7 @@ export function ComposerEditor({
     setComposerContextImporting(draftKey, false);
     if (AsyncResult.isFailure(settled) && !signal.aborted) {
       const error = squashAtomCommandFailure(settled);
-      Dialog.alert(
+      Dialog.error(
         gt("Could not paste context"),
         error instanceof Error
           ? (errorDisplayMessage(error, m) ?? error.message)
@@ -222,7 +225,7 @@ export function ComposerEditor({
           const text =
             props.value.slice(0, selected.start) + next + props.value.slice(selected.end);
           if (!assistantCitationDraftWithinLimit(text)) {
-            Dialog.alert(
+            Dialog.error(
               gt("Could not update quote"),
               gt(
                 "This comment would make the message too long to send. Shorten the comment or draft.",
@@ -263,6 +266,19 @@ export function ComposerEditor({
           const model = enrichedModelReference(selection.source, models);
           if (model) {
             Dialog.alert(model.label, enrichedModelDetails(model));
+            return;
+          }
+          const wiki = collectWikiLinks(selection.source)[0];
+          const wikiEnvId = environmentId ?? draft.project?.environmentId;
+          if (wiki && wikiEnvId) {
+            navigation.navigate("PluginPage", {
+              environmentId: String(wikiEnvId),
+              pluginId: "wiki",
+              pageId: "wiki",
+              routePath: wiki.path,
+              ...(wiki.space !== "global" ? { routeParams: { space: wiki.space } } : {}),
+              title: wiki.label,
+            });
             return;
           }
           const document = composerDocumentAttachment(selection.source, draft.context);

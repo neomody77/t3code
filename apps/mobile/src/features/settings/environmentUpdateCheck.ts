@@ -7,6 +7,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { upstreamServerUpdatesEnabled } from "../../lib/coreWorkbench";
 import { findEnvironmentUpdate } from "./environment-maintenance";
 
 export interface EnvironmentReleaseCheck {
@@ -40,6 +41,7 @@ const asError = (cause: unknown) =>
 export const environmentReleaseCheckAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.fn((readServerVersion: () => Promise<string>) =>
     Effect.gen(function* () {
+      if (!upstreamServerUpdatesEnabled) return null;
       const fromVersion = yield* Effect.tryPromise({ try: readServerVersion, catch: asError });
       const targetVersion = yield* Effect.tryPromise({
         try: (signal) => findEnvironmentUpdate(fromVersion, signal),
@@ -61,13 +63,13 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
 );
 
 export function releaseCheckValue(
-  result: AsyncResult.AsyncResult<EnvironmentReleaseCheck, Error>,
+  result: AsyncResult.AsyncResult<EnvironmentReleaseCheck | null, Error>,
 ): EnvironmentReleaseCheck | null {
   return AsyncResult.getOrElse(result, () => null);
 }
 
 export function releaseCheckError(
-  result: AsyncResult.AsyncResult<EnvironmentReleaseCheck, Error>,
+  result: AsyncResult.AsyncResult<EnvironmentReleaseCheck | null, Error>,
 ): string | null {
   if (!AsyncResult.isFailure(result) || result.waiting) return null;
   return Option.getOrNull(AsyncResult.error(result))?.message ?? null;

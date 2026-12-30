@@ -35,7 +35,7 @@ export function useStartTriage() {
   const openScratch = useAtomCommand(projectEnvironment.openScratch, { reportFailure: false });
 
   const fail = (message: string) =>
-    Dialog.alert(
+    Dialog.error(
       gt("Could not start triage"),
       gt("{message} Run {command} in a terminal on that machine instead.", {
         message,
@@ -46,7 +46,7 @@ export function useStartTriage() {
           text: gt("Copy command"),
           onPress: () =>
             void Clipboard.setStringAsync(CLI_COMMAND).catch(() =>
-              Dialog.alert(
+              Dialog.error(
                 gt("Could not copy"),
                 gt("Type {command} instead.", { command: CLI_COMMAND }),
               ),

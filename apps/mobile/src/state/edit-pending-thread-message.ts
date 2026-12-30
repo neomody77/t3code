@@ -1,3 +1,4 @@
+import { recordOutboxEvent } from "./outbox-send-log";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -63,6 +64,7 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
     await flushComposerDrafts();
     if (!(await removeThreadOutboxMessage(message, revision))) return false;
     rollback = null;
+    recordOutboxEvent(message, "edit");
     return true;
   } finally {
     try {

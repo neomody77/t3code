@@ -59,7 +59,7 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
         return answer("done");
       }
       if (outcome === "gone") {
-        return Dialog.alert(
+        return Dialog.error(
           m(msg("Request no longer waiting")),
           m(msg("It expired or was answered elsewhere.")),
           [{ text: m(msg("OK")), onPress: () => answer("done") }],
@@ -68,7 +68,7 @@ const approvalPrompts = createApprovalPromptQueue<QueuedApprovalPrompt>((prompt,
       }
       const retryIfWatched = () =>
         answer(watchedEnvironments.has(prompt.environmentId) ? "retry" : "done");
-      Dialog.alert(
+      Dialog.error(
         failure,
         m(msg("The request is still waiting. Try again.")),
         [{ text: m(msg("OK")), onPress: retryIfWatched }],

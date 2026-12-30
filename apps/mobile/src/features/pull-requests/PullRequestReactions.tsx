@@ -57,7 +57,7 @@ export function ReactionPills(props: {
         next.delete(content);
         return { signature: current.signature, values: next };
       });
-      Dialog.alert(gt("Couldn't save the reaction"), gt("Try again in a moment."));
+      Dialog.error(gt("Couldn't save the reaction"), gt("Try again in a moment."));
       return;
     }
     props.onChanged?.();

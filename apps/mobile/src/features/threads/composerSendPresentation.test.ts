@@ -18,6 +18,20 @@ describe("resolveComposerSendPresentation", () => {
     expect(resolveComposerSendPresentation(idle).icon).toBe("arrow.up");
   });
 
+  it("keeps Steer as the primary action when the running turn accepts it", () => {
+    const presentation = resolveComposerSendPresentation({
+      ...idle,
+      running: true,
+      canSteer: true,
+      followUpBehavior: "steer",
+    });
+
+    expect(presentation.label).toBe("Steer");
+    expect(presentation.action).toBe("steer");
+    expect(presentation.alternate).toBe("queue");
+    expect(presentation.offersFollowUpChoice).toBe(true);
+  });
+
   it("never promises steering the provider cannot do", () => {
     const presentation = resolveComposerSendPresentation({
       ...idle,

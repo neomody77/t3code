@@ -27,6 +27,7 @@ import {
   contextRecordFileName,
 } from "../lib/composerChipPresentation";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
+import { markdownFileIconSource, markdownIconAssetUri } from "../lib/markdownFileIcons";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useNativePaste } from "../lib/useNativePaste";
 import { FONT_FAMILIES } from "../lib/fontFamilies";
@@ -201,31 +202,50 @@ export function ComposerEditor({
           presentation,
           token.type === "mention" ? token.value : contextRecordFileName(record),
         );
+        const isWiki = token.type === "wiki";
         return {
-          // Android taps only known token types; a model chip opens like a skill chip.
+          // Android taps only known token types; model and wiki chips open like a skill chip.
           type:
-            token.type === "model" ? "skill" : token.type === "citation" ? "context" : token.type,
+            token.type === "model" || isWiki
+              ? "skill"
+              : token.type === "citation"
+                ? "context"
+                : token.type,
           source: token.source,
           start: token.start,
           end: token.end,
           accent: contextChipAccent(
-            model ? modelChipIcon(model).accent : presentation.accent,
+            isWiki
+              ? "#0096af"
+              : model
+                ? modelChipIcon(model).accent
+                : presentation.accent,
             theme,
             chipTextColor,
           ),
           label:
-            token.type === "skill"
-              ? (skillLabels.get(token.value) ?? token.value)
-              : model
-                ? model.label
-                : token.type === "context"
-                  ? `${token.label}${props.context?.records.some((record) => record.contextId === token.contextId) ? "" : " · unavailable"}`
-                  : token.type === "citation"
-                    ? token.value
-                    : basename(token.value).normalize("NFC"),
+            isWiki
+              ? token.value
+              : token.type === "skill"
+                ? (skillLabels.get(token.value) ?? token.value)
+                : model
+                  ? model.label
+                  : token.type === "context"
+                    ? `${token.label}${props.context?.records.some((record) => record.contextId === token.contextId) ? "" : " · unavailable"}`
+                    : token.type === "citation"
+                      ? token.value
+                      : basename(token.value).normalize("NFC"),
           detail: token.type === "context" ? composerChipSizeSuffix(record) : "",
-          iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
-          tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
+          iconUri: isWiki
+            ? markdownIconAssetUri(markdownFileIconSource("markdown"))
+            : model
+              ? modelChipIconUri(model)
+              : contextChipIconUri(icon),
+          tintsIcon: isWiki
+            ? false
+            : model
+              ? modelChipIcon(model).tintsIcon
+              : icon.kind === "chip",
         };
       }),
     );

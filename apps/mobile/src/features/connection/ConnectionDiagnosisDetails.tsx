@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -62,7 +63,8 @@ export function ConnectionDiagnosisDetails(props: {
     <View className="gap-3">
       <View className="gap-0.5">
         {diagnosis.hops.map((hop) => (
-          <Text
+          <ErrorText
+            enabled={hop.result === "failed"}
             key={hop.hop}
             className={cn(
               "text-sm",
@@ -74,7 +76,7 @@ export function ConnectionDiagnosisDetails(props: {
               : hop.result === "unchecked"
                 ? gt("{mark}  {hop} · Not checked", { mark: HOP_MARK[hop.result], hop: hop.label })
                 : `${HOP_MARK[hop.result]}  ${hop.label}`}
-          </Text>
+          </ErrorText>
         ))}
       </View>
       <View className="gap-0.5">

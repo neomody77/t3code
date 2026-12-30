@@ -310,6 +310,83 @@ describe("resolveThreadListV2SwipeActions", () => {
 });
 
 describe("search lists ranked matches", () => {
+  it("filters exact source labels with spaces across shelves and excludes message/title matches", () => {
+    const tagged = (id: string, tags: string[], overrides: Partial<EnvironmentThreadShell> = {}) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: id,
+        source: makeRawThreadShell({ tags }),
+        ...overrides,
+      });
+    const threads = [
+      tagged("active", ["Release Ready", "other"]),
+      tagged("settled", ["Release Ready"], { settledOverride: "settled" }),
+      tagged("wrong-case", ["release ready"]),
+      tagged("other-environment", ["Release Ready"], {
+        environmentId: EnvironmentId.make("other"),
+      }),
+      tagged("archived", ["Release Ready"], { archivedAt: NOW }),
+      tagged("Release Ready", []),
+    ];
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId,
+      searchQuery: " #Release Ready ",
+      matchedThreadKeys: new Set(
+        threads.map((thread) =>
+          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ),
+      ),
+      settledShelfExpanded: false,
+      now: NOW,
+    });
+    expect(layout.items.map((item) => [item.thread.id, item.variant])).toEqual([
+      ["active", "card"],
+      ["settled", "slim"],
+    ]);
+    expect(layout.contentOnlyThreadKeys.size).toBe(0);
+    expect(
+      buildThreadListV2Items({ threads, environmentId, searchQuery: "#", now: NOW }).items,
+    ).toEqual([]);
+  });
+
+  it("excludes labels across shelves without restoring message matches", () => {
+    const tagged = (id: string, tags: string[], overrides: Partial<EnvironmentThreadShell> = {}) =>
+      makeThread({
+        id: ThreadId.make(id),
+        title: "-#排障",
+        source: makeRawThreadShell({ tags }),
+        ...overrides,
+      });
+    const threads = [
+      tagged("active", ["排障", "other"]),
+      tagged("settled", ["排障"], { settledOverride: "settled" }),
+      tagged("pinned", ["排障"], { pinnedAt: NOW }),
+      tagged("snoozed", ["排障"], { snoozedUntil: "2099-01-01T00:00:00.000Z" }),
+      tagged("different-label", ["排障中"]),
+      tagged("unlabeled", []),
+      tagged("other-environment", [], { environmentId: EnvironmentId.make("other") }),
+      tagged("archived", [], { archivedAt: NOW }),
+    ];
+    const layout = buildThreadListV2Items({
+      threads,
+      environmentId,
+      searchQuery: " -#排障 ",
+      matchedThreadKeys: new Set(
+        threads.map((thread) =>
+          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+        ),
+      ),
+      settledShelfExpanded: false,
+      now: NOW,
+    });
+    expect(layout.items.map((item) => item.thread.id)).toEqual(["different-label", "unlabeled"]);
+    expect(layout.contentOnlyThreadKeys.size).toBe(0);
+    expect(
+      buildThreadListV2Items({ threads, environmentId, searchQuery: "-#", now: NOW }).items,
+    ).toEqual([]);
+  });
+
   const matchKey = (id: string) =>
     threadSearchMatchKey({ environmentId, threadId: ThreadId.make(id) });
 
@@ -1891,5 +1968,54 @@ describe("queued messages keep a settled thread active", () => {
       ["settled", "slim"],
     ]);
     expect(layout.settledCount).toBe(1);
+  });
+});
+
+describe("label folder swipe actions and item keys", () => {
+  it("uses unfold swipe action for folded rows and gives distinct keys across multiple folders", () => {
+    expect(
+      resolveThreadListV2SwipeActions({
+        variant: "slim",
+        settlementSupported: true,
+        snoozeSupported: true,
+        snoozable: true,
+        folderTag: "Later",
+      }),
+    ).toEqual({ primary: "unfold", secondary: null });
+
+    const multi = makeThread({
+      id: ThreadId.make("multi"),
+      title: "Multi folder",
+      source: makeRawThreadShell({ tags: ["Later", "Reference"] }),
+    });
+    const folderTagsByEnvironment = new Map<EnvironmentId, ReadonlySet<string>>([
+      [environmentId, new Set(["Later", "Reference"])],
+    ]);
+    const layout = buildThreadListV2Items({
+      threads: [multi],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      folderTagsByEnvironment,
+      expandedLabelFolders: new Set(["Later", "Reference"]),
+    });
+    expect(layout.items.map((item) => item.folderTag)).toEqual(["Later", "Reference"]);
+
+    const listItems = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      labelFolders: layout.labelFolders,
+    });
+    const threadRows = listItems.filter((item) => item.type === "v2-thread");
+    expect(threadRows.map((item) => item.key)).toEqual([
+      `v2-label-folder-thread:Later:${environmentId}:multi`,
+      `v2-label-folder-thread:Reference:${environmentId}:multi`,
+    ]);
+    expect(
+      threadListV2ListItemsAreEqual(threadRows[0]!, {
+        ...threadRows[0]!,
+        item: { ...threadRows[0]!.item, folderTag: "Other" },
+      }),
+    ).toBe(false);
   });
 });

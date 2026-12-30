@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
@@ -8,6 +9,7 @@ import { useState } from "react";
 import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { upstreamServerUpdatesEnabled } from "../../lib/coreWorkbench";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   describeOutdatedServer,
@@ -23,7 +25,14 @@ import {
   releaseCheckValue,
 } from "./environmentUpdateCheck";
 
-export function OutdatedServerUpdateSection({
+export function OutdatedServerUpdateSection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  return upstreamServerUpdatesEnabled ? <EnabledOutdatedServerUpdateSection {...props} /> : null;
+}
+
+function EnabledOutdatedServerUpdateSection({
   environmentId,
   label,
 }: {
@@ -103,9 +112,13 @@ export function OutdatedServerUpdateSection({
                 })}
         </Text>
         {error || state.status === "failed" ? (
-          <Text selectable accessibilityRole="alert" className="text-sm text-danger-foreground">
+          <ErrorText
+            selectable
+            accessibilityRole="alert"
+            className="text-sm text-danger-foreground"
+          >
             {error ?? (state.status === "failed" ? serverUpdateFailureText(state, messages) : null)}
-          </Text>
+          </ErrorText>
         ) : null}
       </View>
       <SettingsActionRow

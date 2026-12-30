@@ -27,6 +27,7 @@ import {
   enrichedThreadLinkPresentation,
 } from "../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { parseWikiLinkHref } from "@t3tools/shared/wikiLinks";
 
 function chipCustomization(
   chip: ReturnType<typeof enrichedContextLinkPresentation>,
@@ -78,6 +79,12 @@ function presentation(
     };
   const context = enrichedContextLinkCustomization(url);
   if (context) return context;
+  if (parseWikiLinkHref(url)) {
+    return {
+      icon: markdownFileIconSource("markdown"),
+      chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
+    };
+  }
   const skill = enrichedSkillReference(url, props.skills);
   if (skill)
     return {

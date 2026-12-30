@@ -1,3 +1,4 @@
+import { recordOutboxEvent } from "../../state/outbox-send-log";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { msg } from "gt-react-native";
@@ -96,12 +97,14 @@ export function usePendingTaskListActions(
                 ? remove()
                 : withThreadDismissal(pendingTask.key, remove, (removed) => removed)
             )
-              .then((removed) =>
-                removed ? releaseEditingQueuedMessage(messageId) : releaseUnlessEditing(),
-              )
+              .then((removed) => {
+                if (!removed) return releaseUnlessEditing();
+                recordOutboxEvent(pendingTask.message, "cancelled");
+                releaseEditingQueuedMessage(messageId);
+              })
               .catch((error) => {
                 releaseUnlessEditing();
-                Dialog.alert(
+                Dialog.error(
                   m(msg("Could not delete pending task")),
                   error instanceof Error
                     ? (errorDisplayMessage(error, m) ?? error.message)

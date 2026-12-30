@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { readPairingAppLink } from "@t3tools/shared/remote";
 
 /**
  * The Expo dev client launches the app via
@@ -12,7 +13,7 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   return (
     !route.includes("expo-development-client") &&
     !route.includes("://expo-sharing") &&
-    !/^t3code(-dev|-preview)?:\/*$/.test(url) &&
+    !/^t3(?:code|lite)(-dev|-preview)?:\/*$/.test(url) &&
     (cloudConfigured || !CLOUD_ONLY_LINK_PATH.test(route))
   );
 }
@@ -25,6 +26,16 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
  */
 const CLOUD_ONLY_LINK_PATH =
   /^[a-z][\w+.-]*:\/*(?:[^/]*\/--\/)?(?:connect-onboarding|settings\/(?:auth|waitlist))\/*$/i;
+
+export function pairingAppLinkPath(path: string): string {
+  const relative = path.replace(/^\/+/, "");
+  if (!/^(?:pair|tailcat)\/?(?:\?|$)/.test(relative)) return path;
+  const link = `t3lite://${relative}`;
+  const pairingUrl = relative.startsWith("tailcat") ? link : readPairingAppLink(link);
+  if (!pairingUrl) return path;
+  // Rebuild the query so a link cannot request auto-connect or target a saved environment.
+  return `settings/environment-new?${new URLSearchParams({ pairingUrl }).toString()}`;
+}
 
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(

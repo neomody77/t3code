@@ -85,7 +85,7 @@ export function AppSignInRow(props: {
     const started = await start({ environmentId, input });
     if (started._tag !== "Success") {
       setPending(null);
-      Dialog.alert(gt("Could not start the sign-in"), failureMessage(started.cause));
+      Dialog.error(gt("Could not start the sign-in"), failureMessage(started.cause));
       return;
     }
     const prompt = started.value;
@@ -97,7 +97,7 @@ export function AppSignInRow(props: {
     attempt.current = null;
     setPending(null);
     if (finished._tag !== "Success") {
-      Dialog.alert(gt("Sign-in did not finish"), failureMessage(finished.cause));
+      Dialog.error(gt("Sign-in did not finish"), failureMessage(finished.cause));
     }
   };
 

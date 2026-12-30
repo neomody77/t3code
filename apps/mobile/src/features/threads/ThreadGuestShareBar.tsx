@@ -49,10 +49,18 @@ export function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGu
   return useAtomValue(shareAtom);
 }
 
-function alertOnFailure(failureTitle: string, result: AtomCommandResult<unknown, unknown>) {
+function alertOnFailure(
+  threadId: string,
+  failureTitle: string,
+  result: AtomCommandResult<unknown, unknown>,
+) {
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
-    Dialog.alert(failureTitle, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
+    Dialog.threadError(
+      threadId,
+      failureTitle,
+      errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+    );
   }
 }
 
@@ -101,7 +109,7 @@ export function ThreadGuestShareBar(props: {
           input: { threadId: threadRef.threadId },
         }).then((result) => {
           setBusy(false);
-          alertOnFailure(gt("Could not stop sharing"), result);
+          alertOnFailure(threadRef.threadId, gt("Could not stop sharing"), result);
         });
       },
     });
@@ -153,6 +161,7 @@ export function ThreadGuestPendingMessage(props: {
     });
     setBusy(false);
     alertOnFailure(
+      threadRef.threadId,
       decision === "send"
         ? gt("Could not send guest message")
         : gt("Could not dismiss guest message"),

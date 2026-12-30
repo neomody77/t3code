@@ -17,6 +17,7 @@ import {
   OrchestrationMessageContext,
   ProjectId,
   ProviderInteractionMode,
+  RunId,
   RuntimeMode,
   ThreadId,
   type ModelSelection as ModelSelectionType,
@@ -58,10 +59,12 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   messageId: MessageId,
   commandId: CommandId,
   text: Schema.String,
+  deliveryUncertain: Schema.optional(Schema.Boolean),
   restoreToDraft: Schema.optional(Schema.Boolean),
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
+  targetRunId: Schema.optional(RunId),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
@@ -95,6 +98,7 @@ export interface QueuedThreadMessage {
   readonly messageId: MessageId;
   readonly commandId: CommandId;
   readonly text: string;
+  readonly deliveryUncertain?: boolean;
   readonly restoreToDraft?: boolean;
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
@@ -103,6 +107,7 @@ export interface QueuedThreadMessage {
   readonly interactionMode?: ProviderInteractionModeType;
   /** Captured at enqueue because draining may occur long after the tap. */
   readonly dispatchMode?: ComposerDispatchMode;
+  readonly targetRunId?: RunId;
   /** Sends "When you return"'s `/compact` ahead of the message, which queues behind it. */
   readonly compactBeforeSend?: boolean;
   /** Starts a new provider session (`/clear`). */
@@ -265,19 +270,35 @@ export function resolveThreadOutboxDispatchStep(input: {
     : { step: "send" };
 }
 
+type TaskTarget = Pick<QueuedThreadCreation, "branch" | "worktreePath" | "pullRequestReference"> &
+  (
+    | Pick<QueuedThreadCreation, "workspaceMode">
+    | { readonly mode: QueuedThreadCreation["workspaceMode"] }
+  );
+
+// An existing local checkout has a concrete directory. Creating a worktree or
+// resolving a branch without a directory would silently run at the project root.
+export function legacyTaskTargetError(target?: TaskTarget) {
+  if (!target) return null;
+  if (target.pullRequestReference !== undefined) {
+    return m(
+      msg("This pull request target is unavailable. Choose a different project before sending."),
+    );
+  }
+  const mode = "workspaceMode" in target ? target.workspaceMode : target.mode;
+  const usesProjectRoot = target.branch === null && target.worktreePath === null;
+  if (mode === "worktree" || (!usesProjectRoot && !target.worktreePath?.trim())) {
+    return m(msg("This Git target is unavailable. Choose a different project before sending."));
+  }
+  return null;
+}
+
 export function isQueuedThreadCreationSendable(message: QueuedThreadMessage): boolean {
-  if (!message.creation) {
+  if (!message.creation || legacyTaskTargetError(message.creation) !== null) {
     return false;
   }
   const hasContent = message.text.trim().length > 0 || message.attachments.length > 0;
-  if (!hasContent || message.modelSelection === undefined) {
-    return false;
-  }
-  return (
-    message.creation.workspaceMode !== "worktree" ||
-    Boolean(message.creation.branch) ||
-    message.creation.startsFromRepositoryDefaults === true
-  );
+  return hasContent && message.modelSelection !== undefined;
 }
 
 function errorMessage(error: unknown): string | null {
@@ -309,7 +330,11 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
         break;
     }
   }
-  return isTransportConnectionErrorMessage(errorMessage(error));
+  const text = errorMessage(error);
+  if (text !== null && /all fibers interrupted without error/i.test(text)) {
+    return true;
+  }
+  return isTransportConnectionErrorMessage(text);
 }
 
 export type ThreadOutboxCommandStage = "settings-sync" | "start-turn";

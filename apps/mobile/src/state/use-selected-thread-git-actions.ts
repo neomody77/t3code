@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../lib/coreWorkbench";
 import { useAtomMount } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 
@@ -109,7 +110,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
   const selectedThreadGitRootCwd = repository?.cwd ?? selectedThreadProject?.workspaceRoot ?? null;
   const branchTarget = {
     environmentId: selectedThread?.environmentId ?? null,
-    cwd: selectedThreadGitRootCwd,
+    cwd: builtinGitEnabled ? selectedThreadGitRootCwd : null,
     query: null,
   };
   const branchState = useBranches(branchTarget);
@@ -180,7 +181,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
 
   useAtomMount(
     selectedThreadStatusRevalidation(
-      selectedThread && selectedThreadProject && selectedThreadCwd
+      builtinGitEnabled && selectedThread && selectedThreadProject && selectedThreadCwd
         ? { environmentId: selectedThread.environmentId, cwd: selectedThreadCwd }
         : null,
     ),

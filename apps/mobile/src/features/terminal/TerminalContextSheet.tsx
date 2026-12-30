@@ -55,7 +55,7 @@ export function TerminalContextSheet(props: {
         context: { version: 1, records: [record] },
       })
     ) {
-      Dialog.alert(
+      Dialog.error(
         m(msg("Too many context items")),
         m(msg("Remove some context from the draft and try again.")),
       );

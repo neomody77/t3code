@@ -59,12 +59,13 @@ export async function resumeThread<E>(input: {
       });
       if (saved._tag === "Failure") return saved;
     }
-    const continued = await input.startTurn({
+    return input.startTurn({
       environmentId,
       input: {
         creationSource: "mobile",
         threadId: thread.id,
         manualContinuationOfRunId: input.resumableRunId,
+        resumeQueueOnCompletion: input.queueHeld,
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         message: {
           messageId: input.messageId,
@@ -77,7 +78,6 @@ export async function resumeThread<E>(input: {
         dispatchMode: "start",
       },
     });
-    if (continued._tag === "Failure" || !input.queueHeld) return continued;
   }
   return input.resumeQueue({ environmentId, input: { threadId: thread.id } });
 }

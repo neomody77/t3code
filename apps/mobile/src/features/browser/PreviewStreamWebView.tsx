@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -105,7 +106,7 @@ function offerDownload(download: PreviewStreamDownload) {
           attachment: { name: download.fileName, mimeType: "application/octet-stream" },
           signal: new AbortController().signal,
         }).catch((cause: unknown) =>
-          Dialog.alert(
+          Dialog.error(
             m(msg("Could not save the download")),
             cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
           ),
@@ -146,14 +147,15 @@ export function PreviewStreamWebView(
       {props.compact || !error ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
       {!props.compact && (
         <>
-          <AppText
+          <ErrorText
+            enabled={!!error}
             selectable={!!error}
             className={
               error ? "text-center text-sm text-foreground-muted" : "text-sm text-foreground-muted"
             }
           >
             {error || gt("Connecting to browser...")}
-          </AppText>
+          </ErrorText>
           {error && (
             <View className="items-center">
               <Button label={gt("Retry")} tone="secondary" onPress={refresh} />
@@ -266,7 +268,7 @@ function PreviewStreamDocumentView({
     if (!chooser) return;
     setFileChooser(null);
     void sendFilesToPage(chooser, pick).catch((cause: unknown) =>
-      Dialog.alert(
+      Dialog.error(
         m(msg("Could not send the files to the page")),
         cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
       ),
@@ -283,7 +285,7 @@ function PreviewStreamDocumentView({
       (text) => {
         if (text) command({ type: "text", text });
       },
-      () => Dialog.alert(m(msg("Could not read the clipboard"))),
+      () => Dialog.error(m(msg("Could not read the clipboard"))),
     );
   const clearBootstrapTimer = () => {
     if (bootstrapTimer.current === null) return;
@@ -517,12 +519,13 @@ function PreviewStreamDocumentView({
         >
           {status === "connecting" ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
           {compact ? null : (
-            <AppText
+            <ErrorText
+              enabled={status === "error"}
               accessibilityLiveRegion="polite"
               className="text-center text-sm text-foreground-muted"
             >
               {status === "error" ? error : gt("Connecting to browser...")}
-            </AppText>
+            </ErrorText>
           )}
           {status === "error" && hostSetup && !compact ? (
             <Pressable

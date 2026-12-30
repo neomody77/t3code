@@ -1,3 +1,5 @@
+import { useErrorCopy } from "../../components/ui/useErrorCopy";
+import { ErrorText } from "../../components/ui/ErrorText";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -52,15 +54,19 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 
 function PullRequestListError(props: { readonly message: string }) {
   const [expanded, setExpanded] = useState(false);
+  const { copy, label, hint } = useErrorCopy(props.message);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={props.message}
       accessibilityState={{ expanded }}
       onPress={() => setExpanded((value) => !value)}
-      // A long press selects the text; collapsing under that selection crashes Android's
-      // smart-select animation, so it must not also count as a press.
-      onLongPress={() => undefined}
+      accessibilityHint={hint}
+      accessibilityActions={[{ name: "copy", label }]}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName === "copy") copy();
+      }}
+      onLongPress={copy}
       className="min-h-11 flex-row items-center gap-3 px-4 py-2.5 active:opacity-70"
     >
       <SymbolView
@@ -69,7 +75,7 @@ function PullRequestListError(props: { readonly message: string }) {
         tintColorClassName="accent-icon-muted"
       />
       <Text
-        selectable={expanded}
+        selectable={false}
         numberOfLines={expanded ? undefined : 1}
         ellipsizeMode="tail"
         className="min-w-0 flex-1 text-sm text-foreground-muted"
@@ -382,7 +388,9 @@ export function PullRequestsScreen(
             </View>
           ) : result.loadMoreError ? (
             <View className="items-center gap-2 px-8 py-4">
-              <Text className="text-xs text-foreground-muted">{result.loadMoreError}</Text>
+              <ErrorText className="text-xs text-foreground-muted">
+                {result.loadMoreError}
+              </ErrorText>
               <Button
                 label={gt("Try again")}
                 accessibilityLabel={gt("Retry loading more pull requests")}
@@ -408,6 +416,7 @@ export function PullRequestsScreen(
           ) : (
             <View className="px-8 py-12">
               <EmptyState
+                error={!!result.error}
                 title={
                   result.error
                     ? gt("Couldn't load pull requests")

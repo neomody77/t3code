@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -89,6 +90,7 @@ import { ThreadScreenBinding, ThreadScreenFallback, ThreadScreenHost } from "./T
 import { draftRouteIdentity } from "./thread-route-state";
 import { NewTaskDraftRouteScreen, type NewTaskDraftRouteParams } from "./NewTaskDraftRouteScreen";
 import { GitOverviewSheet } from "./git/GitOverviewSheet";
+import { ThreadAgentsSheet, useThreadHasSubagents } from "./ThreadAgentsSheet";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSelectedThreadGitActions } from "../../state/use-selected-thread-git-actions";
 import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-state";
@@ -185,6 +187,7 @@ interface ThreadRouteScreenProps extends ThreadRouteScreenRouteProps {
 }
 
 function ThreadUnavailableScreen(props: {
+  readonly threadId: string;
   readonly actionLabel: string;
   readonly onAction: () => void;
 }) {
@@ -202,6 +205,8 @@ function ThreadUnavailableScreen(props: {
         className="bg-screen flex-1 android:bg-transparent"
       >
         <EmptyState
+          threadId={props.threadId}
+          error={true}
           title={gt("Thread unavailable")}
           detail={gt("This thread is not available in the current mobile snapshot.")}
           actionLabel={props.actionLabel}
@@ -345,6 +350,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 
   return withInspectorHeader(
     <ThreadUnavailableScreen
+      threadId={threadIdRaw}
       actionLabel={
         routeEnvironmentRuntime === null ? gt("Manage environments") : gt("Reconnect environment")
       }
@@ -367,6 +373,7 @@ function ThreadRouteContent(
   const gt = useGT();
   const m = useMessages();
   const { layout, showInspector, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const { fileInspector } = useWorkspacePaneState();
   const { connectionState } = useRemoteConnectionStatus();
   const { onReconnectEnvironment } = useRemoteConnections();
   const {
@@ -391,6 +398,7 @@ function ThreadRouteContent(
   );
   const selectedThreadDetailState = props.selectedThreadDetailState;
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
+  const hasSubagents = useThreadHasSubagents(selectedThreadDetailRef);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
   const composer = useThreadComposerState({ startSideChat });
@@ -505,7 +513,11 @@ function ThreadRouteContent(
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
-  const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
+  const candidatePreviewTarget = props.inspectorPresentation ? undefined : params.inspector;
+  const previewTarget =
+    candidatePreviewTarget?.type === "device" || candidatePreviewTarget?.type === "localPreview"
+      ? undefined
+      : candidatePreviewTarget;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
     const mode =
@@ -516,6 +528,8 @@ function ThreadRouteContent(
         : chosenInspectorMode === null || chosenInspectorMode === "route"
           ? "route"
           : chosenInspectorMode;
+    if (mode === "git" && !builtinGitEnabled) return selectedThreadCwd === null ? null : "files";
+    if (mode === "agents" && !hasSubagents) return null;
     return mode === "files" && selectedThreadCwd === null ? null : mode;
   })();
   const revealPreview = useEffectEvent(() => showInspector());
@@ -559,7 +573,7 @@ function ThreadRouteContent(
     .filter(Boolean)
     .join(" · ");
   const gitStatus = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadCwd !== null
+    builtinGitEnabled && selectedThread !== null && selectedThreadCwd !== null
       ? vcsEnvironment.status({
           environmentId: selectedThread.environmentId,
           input: { cwd: selectedThreadCwd },
@@ -608,6 +622,28 @@ function ThreadRouteContent(
     setChosenInspectorMode(props.renderInspector === undefined ? "files" : "route");
     showInspector();
   };
+  const handleOpenAgents = () => {
+    if (selectedThread === null) {
+      return;
+    }
+    if (fileInspector.supported) {
+      navigation.setParams({ inspector: undefined });
+      setChosenInspectorMode("agents");
+      showInspector();
+      return;
+    }
+    navigation.navigate("ThreadAgents", {
+      environmentId: selectedThread.environmentId,
+      threadId: selectedThread.id,
+    });
+  };
+  const renderAgentsInspector = () =>
+    selectedThread !== null ? (
+      <ThreadAgentsSheet
+        presentation="inspector"
+        route={{ params: { environmentId: selectedThread.environmentId, threadId: selectedThread.id } }}
+      />
+    ) : null;
   const handleSelectInspectorFile = (path: string) => {
     if (selectedThread === null) {
       return;
@@ -630,6 +666,7 @@ function ThreadRouteContent(
       <InspectorSheetContext.Consumer>
         {(closeInspectorSheet) => (
           <ThreadFileNavigatorPane
+            threadId={selectedThread.id}
             cwd={selectedThreadCwd}
             environmentId={selectedThread.environmentId}
             projectName={selectedThreadProject?.title ?? gt("Files")}
@@ -678,7 +715,10 @@ function ThreadRouteContent(
                 ]
               : []),
             { key: "files", render: renderFilesInspector, prewarm: true },
-            { key: "git", render: renderGitInspector, prewarm: true },
+            ...(hasSubagents ? [{ key: "agents", render: renderAgentsInspector }] : []),
+            ...(builtinGitEnabled
+              ? [{ key: "git", render: renderGitInspector, prewarm: true }]
+              : []),
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };
@@ -721,7 +761,8 @@ function ThreadRouteContent(
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.threadError(
+        selectedThread.id,
         gt("Could not resume thread"),
         errorDisplayMessage(error, m) ?? gt("Try again."),
       );
@@ -859,7 +900,11 @@ function ThreadRouteContent(
     try {
       await recoverFailedThreadDraft(creation);
     } catch (error) {
-      Dialog.alert(gt("Could not restore draft"), errorDisplayMessage(error, m) ?? String(error));
+      Dialog.threadError(
+        creation.threadId,
+        gt("Could not restore draft"),
+        errorDisplayMessage(error, m) ?? String(error),
+      );
       return;
     }
     clearPendingThreadCreationOutcome(routeThreadIdentity);
@@ -1045,8 +1090,10 @@ function ThreadRouteContent(
                 subtitle={threadStatusLabel ?? headerSubtitle}
                 gitControls={threadGitControlProps}
                 hasThreadCwd={selectedThreadCwd !== null}
+                hasSubagents={hasSubagents}
                 inspectorMode={inspectorMode}
                 onOpenFilesInspector={handleOpenFilesInspector}
+                onOpenAgents={handleOpenAgents}
                 onReturnToThread={props.onReturnToThread}
               />
             )
@@ -1082,6 +1129,7 @@ function ThreadRouteContent(
           worktreeSetup={
             worktreeSetup
               ? {
+                  threadId: selectedThread.id,
                   snapshot: worktreeSetup,
                   turnStarted: setupTurnStartedAt !== null,
                   onCancel: handleCancelWorktreeSetup,

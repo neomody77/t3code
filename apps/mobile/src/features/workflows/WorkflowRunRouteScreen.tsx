@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useAtomValue } from "@effect/atom-react";
 import {
   allWorkflowRunNodes,
@@ -225,7 +226,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       <Text className="font-t3-medium text-sm text-danger-foreground">
         {gt("Paused", { $context: "workflow run status" })}
       </Text>
-      <Text className="text-sm text-foreground">{run.detail ?? gt("A step failed.")}</Text>
+      <ErrorText className="text-sm text-foreground">
+        {run.detail ?? gt("A step failed.")}
+      </ErrorText>
       <Text className="text-xs text-foreground-muted">
         {run.retired
           ? gt("It cannot go on until its workflow version is registered again.")
@@ -278,9 +281,9 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       </View>
       {feed === null ? (
         <>
-          <Text className="px-1 text-sm text-foreground-muted">
+          <ErrorText enabled={!!detail.error} className="px-1 text-sm text-foreground-muted">
             {detail.error ?? gt("Loading the run's steps…")}
-          </Text>
+          </ErrorText>
           {/* What waits on a person comes with the run, not its steps, so it stays answerable. */}
           {run.status === "paused" ? pause : null}
           {node.questions.map((asked) => question(asked))}
@@ -358,12 +361,14 @@ export function WorkflowRunRouteScreen({ route }: StaticScreenProps<WorkflowRunP
       />
       {snapshot === null ? (
         <EmptyState
+          error={!!live.error}
           variant="plain"
           title={live.error === null ? gt("Loading the run…") : gt("Could not load the run")}
           detail={live.error ?? gt("One moment.")}
         />
       ) : node === undefined ? (
         <EmptyState
+          error={true}
           variant="plain"
           title={gt("This run is not in the list")}
           detail={gt("It may be older than the runs this server still lists.")}

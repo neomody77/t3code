@@ -2,6 +2,7 @@ import { View } from "react-native";
 import type { ReactNode } from "react";
 
 import { AppText as Text } from "./AppText";
+import { ErrorText } from "./ErrorText";
 import { Button } from "./Button";
 
 export function EmptyState(props: {
@@ -11,19 +12,29 @@ export function EmptyState(props: {
   readonly onAction?: () => void;
   readonly action?: ReactNode;
   readonly variant?: "card" | "plain";
+  readonly error?: boolean;
+  readonly threadId?: string;
 }) {
+  const Detail = props.error ? ErrorText : Text;
+  const copyProps = props.error
+    ? {
+        ...(props.threadId ? { threadId: props.threadId } : {}),
+        copyText: `${props.title}\n\n${props.detail}`,
+      }
+    : {};
   if (props.variant === "plain") {
     return (
       <View className="items-center px-8 py-8">
         <Text textRole="title" className="text-center font-t3-bold text-foreground">
           {props.title}
         </Text>
-        <Text
+        <Detail
+          {...copyProps}
           textRole="body"
           className="mt-2 text-center font-sans leading-normal text-foreground-muted"
         >
           {props.detail}
-        </Text>
+        </Detail>
         {props.action ? (
           <View className="mt-5">{props.action}</View>
         ) : props.actionLabel && props.onAction ? (
@@ -40,9 +51,13 @@ export function EmptyState(props: {
       <Text textRole="headline" className="font-t3-bold text-foreground">
         {props.title}
       </Text>
-      <Text textRole="footnote" className="mt-2 font-sans leading-relaxed text-foreground-muted">
+      <Detail
+        {...copyProps}
+        textRole="footnote"
+        className="mt-2 font-sans leading-relaxed text-foreground-muted"
+      >
         {props.detail}
-      </Text>
+      </Detail>
       {props.action ? (
         <View className="mt-4 self-start">{props.action}</View>
       ) : props.actionLabel && props.onAction ? (

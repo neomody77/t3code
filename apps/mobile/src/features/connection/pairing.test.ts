@@ -48,6 +48,17 @@ describe("extractPairingUrlFromQrPayload", () => {
 });
 
 describe("parsePairingUrl", () => {
+  it("round trips a Tailcat QR link through the address and code fields without changing the address", () => {
+    const link = `t3code://tailcat?${new URLSearchParams({ v: "1", address: "tcCaseSensitiveAbC+/=", port: "3773", environmentId: "host-1", pairingCode: "one-use" })}`;
+    const extracted = extractPairingUrlFromQrPayload(link);
+    const parsed = parsePairingUrl(extracted);
+    expect(parsed.code).toBe("one-use");
+    expect(new URL(parsed.host).searchParams.has("pairingCode")).toBe(false);
+    const rebuilt = new URL(buildPairingUrl(parsed.host, parsed.code));
+    expect(rebuilt.searchParams.get("address")).toBe("tcCaseSensitiveAbC+/=");
+    expect(rebuilt.searchParams.get("environmentId")).toBe("host-1");
+    expect(rebuilt.searchParams.get("pairingCode")).toBe("one-use");
+  });
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(

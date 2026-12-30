@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { T, useGT } from "gt-react-native";
+import { ErrorText } from "./ui/ErrorText";
+import { useGT } from "gt-react-native";
 import { m } from "../i18n/messages";
 
 import { Button } from "./ui/Button";
@@ -19,7 +20,6 @@ import {
 import { downloadAndShareAttachment } from "../lib/attachmentDownload";
 import { assetImageSource } from "../lib/assetImageSource";
 import { useAssetUrlState, useRefreshAssetUrl } from "../state/assets";
-import { AppText as Text } from "./ui/AppText";
 import { FilePreviewModal } from "./ui/FilePreviewModal";
 import { PresentationSource } from "./ui/NativePresentation";
 
@@ -77,7 +77,7 @@ export function ComposerContextAttachment(props: {
     setSharing(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.error(
         gt("Could not open attachment"),
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)
@@ -106,9 +106,9 @@ export function ComposerContextAttachment(props: {
         </Pressable>
       ) : null}
       {error || (!local && asset._tag === "Failure") ? (
-        <Text className="text-foreground-muted">
-          {error ?? <T>Attachment unavailable. Reconnect and try again.</T>}
-        </Text>
+        <ErrorText className="text-foreground-muted">
+          {error ?? gt("Attachment unavailable. Reconnect and try again.")}
+        </ErrorText>
       ) : null}
       <PresentationSource identifier={shareSourceIdentifier}>
         <Button

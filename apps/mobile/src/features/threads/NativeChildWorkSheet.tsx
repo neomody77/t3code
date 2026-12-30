@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import type {
   EnvironmentId,
   OrchestrationV2GetNativeChildWorkResult,
@@ -49,9 +50,9 @@ export function NativeChildWorkSheet(props: {
           <T>Read only. These subagents cannot take messages.</T>
         </Text>
         {query.error !== null ? (
-          <Text selectable className="font-sans text-sm text-danger-foreground">
+          <ErrorText selectable className="font-sans text-sm text-danger-foreground">
             {query.error}
-          </Text>
+          </ErrorText>
         ) : children === undefined ? (
           <Text className="font-sans text-sm text-foreground-secondary">
             <T>Loading…</T>

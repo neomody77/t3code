@@ -15,6 +15,12 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  buildEnvironmentLabelCatalog,
+  knownThreadTags,
+  threadTagSearchQuery,
+  type EnvironmentLabelCatalogEntry,
+} from "@t3tools/client-runtime/thread-tags";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -73,6 +79,7 @@ import { threadListEnvironmentsAtom } from "../../state/presentation";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import {
+  ThreadListV2LabelFolderHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -148,6 +155,13 @@ interface HomeScreenProps {
     direction: ThreadMoveDestination,
   ) => Promise<boolean>;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
+  readonly onEditThreadLabels: (thread: EnvironmentThreadShell) => void;
+  readonly onToggleThreadLabel: (
+    thread: EnvironmentThreadShell,
+    tag: string,
+    tagged: boolean,
+  ) => Promise<boolean>;
+  readonly onExportThread: (thread: EnvironmentThreadShell) => Promise<void>;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSelectPendingTask: (pendingTask: PendingNewTask) => void;
   readonly onDeletePendingTask: (pendingTask: PendingNewTask) => void;
@@ -351,7 +365,7 @@ export function HomeScreen(props: HomeScreenProps) {
   );
   const threadSearch = useThreadSearch(
     searchEnvironmentIds,
-    props.searchQuery,
+    threadTagSearchQuery(props.searchQuery) === null ? props.searchQuery : "",
     v2ScopedProjectGroup === null
       ? {}
       : { projectIds: v2ScopedProjectGroup.projectRefs.map((ref) => ref.projectId) },
@@ -393,9 +407,11 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    expandedLabelFolders,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleLabelFolder,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -405,6 +421,7 @@ export function HomeScreen(props: HomeScreenProps) {
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     snoozePresetsByEnvironmentId,
+    folderTagsByEnvironmentId,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
     pinReorderEnvironmentIds,
@@ -412,6 +429,28 @@ export function HomeScreen(props: HomeScreenProps) {
     titleRegenerationEnvironmentIds,
   } = listEnvironments;
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
+  const envLabelCatalogByEnv = useMemo(() => {
+    const envIds = new Set<EnvironmentId>();
+    for (const thread of props.threads) envIds.add(thread.environmentId);
+    for (const envId of folderTagsByEnvironmentId.keys()) envIds.add(envId);
+    const entries = props.threads
+      .filter((thread) => thread.archivedAt === null)
+      .map((thread) => ({
+        environmentId: thread.environmentId,
+        tags: thread.source.tags ?? [],
+      }));
+    const map = new Map<EnvironmentId, readonly EnvironmentLabelCatalogEntry[]>();
+    for (const envId of envIds) {
+      map.set(
+        envId,
+        buildEnvironmentLabelCatalog({
+          knownTags: knownThreadTags(entries, envId),
+          folderTags: folderTagsByEnvironmentId.get(envId) ?? new Set(),
+        }),
+      );
+    }
+    return map;
+  }, [folderTagsByEnvironmentId, props.threads]);
   const pendingOrder = usePendingThreadOrder();
   const {
     layout: threadListV2Layout,
@@ -438,6 +477,8 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
+    folderTagsByEnvironment: folderTagsByEnvironmentId,
+    expandedLabelFolders,
     selectedThreadKey,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
@@ -494,6 +535,18 @@ export function HomeScreen(props: HomeScreenProps) {
           onSwipeableWillOpen={handleSwipeableWillOpen}
           simultaneousSwipeGesture={homeScrollGesture}
           activationKey={item.key}
+        />
+      );
+    }
+    if (item.type === "v2-label-folder") {
+      return (
+        <ThreadListV2LabelFolderHeader
+          tag={item.tag}
+          count={item.count}
+          expanded={item.expanded}
+          disabled={item.disabled}
+          statusDot={item.statusDot}
+          onToggle={toggleLabelFolder}
         />
       );
     }
@@ -569,6 +622,11 @@ export function HomeScreen(props: HomeScreenProps) {
         onDeleteThread={handleDeleteThread}
         onArchiveThread={props.onArchiveThread}
         onRenameThread={handleRenameThread}
+        onEditThreadLabels={props.onEditThreadLabels}
+        onToggleThreadLabel={props.onToggleThreadLabel}
+        onExportThread={props.onExportThread}
+        folderTag={item.item.folderTag}
+        envLabelCatalog={envLabelCatalogByEnv.get(thread.environmentId)}
         onRegenerateThreadTitle={handleRegenerateThreadTitle}
         titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
         settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
@@ -610,7 +668,9 @@ export function HomeScreen(props: HomeScreenProps) {
     searchQuery: props.searchQuery,
     selectedThreadKey,
     threadSearchMatchByKey,
+    envLabelCatalogByEnv,
     workingShelfEnabled,
+    expandedLabelFolders,
   };
 
   const hasAnyThreads =
@@ -716,6 +776,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     ) : hasSearchQuery && threadSearch.failed ? (
       <EmptyState
+        error={true}
         title={gt("Search failed")}
         detail={gt('Couldn\'t search messages for "{query}". Change the search to try again.', {
           query: props.searchQuery,

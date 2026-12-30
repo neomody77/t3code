@@ -90,6 +90,7 @@ export function IssueCandidatesSheet(props: {
             ) : (
               <View>
                 <EmptyState
+                  error={!!props.loadError}
                   title={
                     props.loadError
                       ? labels

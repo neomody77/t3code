@@ -15,6 +15,7 @@ export const ClientCacheKind = Schema.Literals([
   "thread",
   "server-config",
   "vcs-refs",
+  "queued-promotions",
   "project-favicon",
   "pull-request",
 ]);

@@ -60,7 +60,8 @@ export function selectThreadModel(
       releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.threadError(
+        ref.threadId,
         m(msg("Could not apply model selection")),
         m(
           msg("This model pick was not saved. {detail}", {

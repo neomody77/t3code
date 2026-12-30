@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   secretRequestAnswerInput,
   secretRequestDisplay,
@@ -259,13 +260,14 @@ function PendingSecretRequestForm(props: {
         />
       )}
       {error !== null ? (
-        <Text
+        <ErrorText
+          threadId={props.item.threadId}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           className="font-sans text-sm text-danger-foreground"
         >
           {error}
-        </Text>
+        </ErrorText>
       ) : null}
       <Button
         label={gt("Save securely")}

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -175,7 +176,14 @@ export function EnvironmentRoutesSection({
               ))}
             </>
           ) : (
-            <Text className="text-sm text-foreground-muted">
+            <ErrorText
+              enabled={
+                sessionResult._tag === "Failure" ||
+                session?.authenticated === false ||
+                activeRouteId === null
+              }
+              className="text-sm text-foreground-muted"
+            >
               {sessionPermissionsUnavailableMessage(
                 {
                   connected: activeRouteId !== null,
@@ -187,7 +195,7 @@ export function EnvironmentRoutesSection({
                 },
                 messages,
               )}
-            </Text>
+            </ErrorText>
           )}
         </View>
       ) : null}
@@ -256,8 +264,12 @@ function RouteRow(props: {
   const { route, lifted, offset } = props;
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
+  const isTailcat = Option.getOrNull(route.profile)?._tag === "TailcatConnectionProfile";
+  const transportHint = isTailcat
+    ? gt("Encrypted connection. Pair again with Add route to replace this address.")
+    : null;
   const refusedHint =
-    props.refused && address !== null
+    props.refused && (address !== null || isTailcat)
       ? gt("The host refused this device's sign-in. Pair this address again with Add route.")
       : null;
   const style = useAnimatedStyle(() => ({
@@ -299,6 +311,7 @@ function RouteRow(props: {
         accessibilityLabel={[
           label,
           address,
+          transportHint,
           isLearned(route) ? gt("Found automatically") : null,
           props.inUse ? gt("In use") : null,
           props.refused ? gt("Sign-in refused") : null,
@@ -340,6 +353,8 @@ function RouteRow(props: {
             <Text numberOfLines={1} className="text-sm text-foreground-muted">
               {isLearned(route) ? gt("{address} · found automatically", { address }) : address}
             </Text>
+          ) : transportHint !== null ? (
+            <Text className="text-sm leading-normal text-foreground-muted">{transportHint}</Text>
           ) : null}
           {refusedHint !== null ? (
             <Text className="text-sm text-foreground-muted">{refusedHint}</Text>

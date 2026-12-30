@@ -22,7 +22,18 @@ vi.mock("@expo/ui/jetpack-compose", () => {
     Button,
     OutlinedButton: Button,
     Column: Slot,
-    FlowRow: Slot,
+    FlowRow: (props: {
+      readonly children?: ReactNode;
+      readonly horizontalArrangement?: { spacedBy: number };
+      readonly verticalArrangement?: { spacedBy: number };
+    }) => (
+      <div
+        data-column-gap={props.horizontalArrangement?.spacedBy}
+        data-row-gap={props.verticalArrangement?.spacedBy}
+      >
+        {props.children}
+      </div>
+    ),
     Icon: () => null,
     OutlinedTextField: Object.assign(Slot, { Label: Slot, Placeholder: Slot }),
     Text: Slot,
@@ -70,6 +81,39 @@ it("keeps presenting dialogs after an older root's Host unmounts", () => {
   act(() => Dialog.alert("Saved", undefined, [{ text: "OK" }]));
 
   expect(current.container.textContent).toContain("Saved");
+});
+
+it("spaces both secondary actions in a recovery dialog, including when wrapped", () => {
+  const { container } = mountHost();
+  act(() =>
+    Dialog.alert("Queued message", undefined, [
+      { text: "Not now", style: "cancel" },
+      { text: "Edit" },
+      { text: "Retry" },
+    ]),
+  );
+  const secondary = container.querySelectorAll('[data-column-gap="8"][data-row-gap="8"] button');
+  expect([...secondary].map((button) => button.textContent)).toEqual(["Not now", "Edit"]);
+});
+
+it("retains every existing error action when adding clipboard access", () => {
+  const { container } = mountHost();
+  const retry = vi.fn();
+  act(() =>
+    Dialog.error("Import failed", "Visible failure", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Choose file" },
+      { text: "Retry", onPress: retry },
+    ]),
+  );
+  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toEqual([
+    "Copy error",
+    "Cancel",
+    "Choose file",
+    "Retry",
+  ]);
+  act(() => container.querySelectorAll("button")[3]!.click());
+  expect(retry).toHaveBeenCalledOnce();
 });
 
 it("presents a dialog requested before any Host mounted", () => {

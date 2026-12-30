@@ -7,6 +7,7 @@ import {
   groupQueuedThreadMessages,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
+import { recordOutboxEvent } from "./outbox-send-log";
 import type { ThreadOutboxStorage } from "./thread-outbox-storage";
 
 export class ThreadOutboxManagerError extends Schema.TaggedError<ThreadOutboxManagerError>()(
@@ -104,6 +105,7 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
   };
 
   const enqueue = (message: QueuedThreadMessage): Promise<void> => {
+    recordOutboxEvent(message, "intent");
     bumpRevision(message.messageId);
     setMessages([
       ...currentMessages().filter((candidate) => candidate.messageId !== message.messageId),
@@ -112,7 +114,9 @@ export function createThreadOutboxManager(options: ThreadOutboxManagerOptions) {
     return serialize(async () => {
       try {
         await options.storage.write(message);
+        recordOutboxEvent(message, "queued");
       } catch (cause) {
+        recordOutboxEvent(message, "local_failed");
         // Rollback by reference: a retry with the same id may already own a newer optimistic entry.
         setMessages(currentMessages().filter((candidate) => candidate !== message));
         // Remove compensating persisted copies after rollback unless a same-id entry survives, or restart resurrects rejected messages.

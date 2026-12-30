@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -18,12 +19,12 @@ import {
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { Fragment, type ReactNode, useId, useState } from "react";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowMinuteMs } from "../../lib/clock";
+import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -67,56 +68,86 @@ function AccountChip({ email }: { readonly email: string }) {
   const hue = accountHue(email);
   return (
     <View
-      className="size-5 items-center justify-center rounded-full"
+      className="size-4 items-center justify-center rounded-full"
       style={{ backgroundColor: `hsl(${hue}, 45%, 82%)` }}
     >
-      <Text className="text-[9px] font-t3-bold" style={{ color: `hsl(${hue}, 45%, 28%)` }}>
+      <Text className="text-[8px] font-t3-bold" style={{ color: `hsl(${hue}, 45%, 28%)` }}>
         {emailInitials(email)}
       </Text>
     </View>
   );
 }
 
-// Same gap-and-tick as the Limits rows: two clipped copies of the segment leave a see-through gap.
-function PaceGap({
+function remainingTextClass(remaining: number): string {
+  if (remaining <= 10) return "text-red-500";
+  if (remaining <= 30) return "text-amber-500";
+  return "text-foreground";
+}
+
+function LimitProgressBar({
+  remaining,
+  color,
   timeLeft,
-  children,
+  compact = false,
 }: {
+  readonly remaining: number;
+  readonly color: string;
   readonly timeLeft: number | null;
-  readonly children: ReactNode;
+  readonly compact?: boolean;
 }) {
-  const [width, setWidth] = useState(0);
+  const [barWidth, setBarWidth] = useState(0);
+  const clamped = Math.min(Math.max(remaining, 0), 100);
   const tickX =
-    timeLeft === null || width < 6
+    timeLeft === null || barWidth < 8
       ? null
-      : Math.min(Math.max((width * timeLeft) / 100, 3), width - 3);
+      : Math.min(Math.max((barWidth * timeLeft) / 100, 3), barWidth - 3);
+  const bar = (
+    <View
+      className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle"
+      style={barWidth > 0 ? { width: barWidth } : undefined}
+    >
+      <View
+        className={
+          clamped <= 10
+            ? "h-full rounded-full bg-red-500"
+            : clamped <= 30
+              ? "h-full rounded-full bg-amber-500"
+              : "h-full rounded-full bg-foreground"
+        }
+        style={[{ flex: clamped }, clamped > 30 ? { backgroundColor: color } : null]}
+      />
+      <View style={{ flex: 100 - clamped }} />
+    </View>
+  );
   return (
     <View
-      pointerEvents="none"
-      className="absolute inset-0"
-      onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+      className={compact ? "h-2.5 justify-center" : "h-3 justify-center"}
+      onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
     >
-      {tickX === null
-        ? children
-        : (
+      {tickX === null ? (
+        bar
+      ) : (
+        <View className="h-1.5">
+          {/* Clip the same full-width bar so fill proportions and corner radii stay intact. */}
+          {(
             [
-              [0, tickX - 3],
-              [tickX + 3, width],
+              [0, Math.max(0, tickX - 2.5)],
+              [Math.min(barWidth, tickX + 2.5), barWidth],
             ] as const
           ).map(([start, end]) => (
             <View
               key={start}
               className="absolute top-0 bottom-0 overflow-hidden"
-              style={{ left: start, width: end - start }}
+              style={{ left: start, width: Math.max(0, end - start) }}
             >
-              <View className="absolute top-0 bottom-0" style={{ left: -start, width }}>
-                {children}
-              </View>
+              <View style={{ marginLeft: -start }}>{bar}</View>
             </View>
           ))}
+        </View>
+      )}
       {tickX !== null ? (
         <View
-          className="absolute top-0.5 bottom-0.5 w-0.5 rounded-full bg-foreground"
+          className="absolute top-px bottom-px w-0.5 rounded-full bg-foreground/80"
           style={{ left: tickX - 1 }}
         />
       ) : null}
@@ -124,52 +155,40 @@ function PaceGap({
   );
 }
 
-function AccountSegment({
-  remaining,
-  color,
-  refillPercent,
+function ResetMeta({
+  resetCompact,
+  credits,
 }: {
-  readonly remaining: number;
-  readonly color: string;
-  readonly refillPercent: number;
+  readonly resetCompact: string | undefined;
+  readonly credits: number;
 }) {
-  const patternId = useId().replace(/:/g, "");
-  const [size, setSize] = useState({ width: 0, height: 0 });
+  if (!resetCompact && credits <= 0) return null;
   return (
-    <View
-      pointerEvents="none"
-      className="absolute inset-0"
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setSize((previous) =>
-          previous.width === width && previous.height === height ? previous : { width, height },
-        );
-      }}
-    >
-      {size.width > 0 && size.height > 0 ? (
-        // Numeric canvas dimensions clear Android SVG geometry cached before a segment resized.
-        <Svg width={size.width} height={size.height} accessible={false}>
-          <Defs>
-            <Pattern id={patternId} width={6} height={6} patternUnits="userSpaceOnUse">
-              <Path d="M-1 1L1 -1M0 6L6 0M5 7L7 5" stroke={color} strokeWidth={1} opacity={0.22} />
-            </Pattern>
-          </Defs>
-          {refillPercent > 0 ? (
-            <Rect
-              x={`${100 - Math.min(100 - remaining, refillPercent)}%`}
-              width={`${Math.min(100 - remaining, refillPercent)}%`}
-              height="100%"
-              fill={`url(#${patternId})`}
-            />
-          ) : null}
-          <Rect width={`${remaining}%`} height="100%" fill={color} opacity={0.35} />
-        </Svg>
+    <View className="flex-row items-center gap-1.5">
+      {resetCompact ? (
+        <View className="flex-row items-center gap-1">
+          <SymbolView
+            name="arrow.clockwise"
+            size={11}
+            tintColorClassName="accent-foreground-tertiary"
+          />
+          <Text className="text-xs tabular-nums text-foreground-tertiary">{resetCompact}</Text>
+        </View>
+      ) : null}
+      {credits > 0 ? (
+        <View className="flex-row items-center gap-1">
+          {resetCompact ? <Text className="text-xs text-foreground-tertiary">·</Text> : null}
+          <SymbolView name="ticket" size={11} tintColorClassName="accent-foreground-muted" />
+          <Text className="text-xs font-t3-medium tabular-nums text-foreground-muted">
+            {credits}
+          </Text>
+        </View>
       ) : null}
     </View>
   );
 }
 
-function PoolWindowCard({
+function PoolWindowRow({
   pool,
   color,
   now,
@@ -189,12 +208,6 @@ function PoolWindowCard({
   const navigation = useNavigation();
   const gt = useGT();
   const m = useMessages();
-  const [barWidth, setBarWidth] = useState(0);
-  // Each segment needs room for its account, percent and reset to label itself.
-  const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
-  const inlineLabels = wide && segmentWidth >= 96;
-  const inlineReset = wide && segmentWidth >= 150;
-  const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.restoresPercent > 0);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
@@ -203,155 +216,181 @@ function PoolWindowCard({
       windowKind: pool.kind,
       environmentIds,
     });
-  const summary = (
-    <>
-      <View className={wide ? "gap-1" : "flex-row items-start justify-between gap-3"}>
-        <View className="gap-1">
+  const singleMember =
+    pool.columns.length === 1 && pool.columns[0]?.window != null ? pool.columns[0] : null;
+  if (singleMember !== null) {
+    const { account, window } = singleMember;
+    const remaining = remainingPercent(window);
+    const timeLeft = paceRemainingPercent(window, now);
+    const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
+    const reset = resetLabels(window, now, m);
+    const resetsIn = reset?.full;
+    const credits = account.limits.resetCredits?.availableCount ?? 0;
+    const title = label ?? pool.label;
+    const accessibilityLabel =
+      resetsIn && credits
+        ? gt(
+            "{window}, {account}, {remaining}% left, {resetsIn}, {credits, plural, other {{credits} reset credits banked}}",
+            {
+              window: title,
+              account: accountName(account, m),
+              remaining,
+              resetsIn,
+              credits,
+            },
+          )
+        : resetsIn
+          ? gt("{window}, {account}, {remaining}% left, {resetsIn}", {
+              window: title,
+              account: accountName(account, m),
+              remaining,
+              resetsIn,
+            })
+          : credits
+            ? gt(
+                "{window}, {account}, {remaining}% left, {credits, plural, other {{credits} reset credits banked}}",
+                {
+                  window: title,
+                  account: accountName(account, m),
+                  remaining,
+                  credits,
+                },
+              )
+            : gt("{window}, {account}, {remaining}% left", {
+                window: title,
+                account: accountName(account, m),
+                remaining,
+              });
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityHint={gt("Show account details")}
+        onPress={() => openAccount(account)}
+        className="gap-2 px-4 py-3 active:opacity-65"
+      >
+        <View className="flex-row items-baseline justify-between gap-3">
           {label !== null ? (
-            <Text className="text-sm font-t3-medium text-foreground">{label ?? pool.label}</Text>
-          ) : null}
-          <View className="flex-row items-baseline gap-1.5">
-            <Text className="text-sm leading-(--text-3xl--line-height) text-foreground-muted">
-              <T>
-                <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                  <Var>{pool.remainingPercent}</Var>%
-                </Text>{" "}
-                left
-              </T>
+            <Text numberOfLines={1} className="min-w-0 flex-1 text-sm font-t3-medium text-foreground">
+              {title}
             </Text>
-          </View>
+          ) : (
+            <View className="flex-1" />
+          )}
+          <Text className="text-xs text-foreground-tertiary">
+            <T>
+              <Text className={cn("text-sm font-t3-semibold tabular-nums", remainingTextClass(remaining))}>
+                <Var>{remaining}</Var>%
+              </Text>{" "}
+              left
+            </T>
+          </Text>
         </View>
-        {pool.pace ? (
-          <Text className="text-xs text-foreground-tertiary">{m(PACE_LABEL[pool.pace])}</Text>
+        {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
+        <LimitProgressBar remaining={remaining} color={segmentColor} timeLeft={timeLeft} />
+        {pool.pace || reset?.compact || credits > 0 ? (
+          <View className="flex-row items-center justify-between gap-3">
+            <Text className="text-xs text-foreground-tertiary">
+              {pool.pace ? m(PACE_LABEL[pool.pace]) : ""}
+            </Text>
+            <ResetMeta resetCompact={reset?.compact} credits={credits} />
+          </View>
         ) : null}
+      </Pressable>
+    );
+  }
+  const summary = (
+    <View className="gap-1">
+      <View className="flex-row items-baseline justify-between gap-3">
+        {label !== null ? (
+          <Text numberOfLines={1} className="min-w-0 flex-1 text-sm font-t3-medium text-foreground">
+            {label ?? pool.label}
+          </Text>
+        ) : (
+          <View className="flex-1" />
+        )}
+        <Text className="text-xs text-foreground-tertiary">
+          <T>
+            <Text
+              className={cn(
+                "text-sm font-t3-semibold tabular-nums",
+                remainingTextClass(pool.remainingPercent),
+              )}
+            >
+              <Var>{pool.remainingPercent}</Var>%
+            </Text>{" "}
+            left
+          </T>
+        </Text>
       </View>
       {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
-      {nextRefill ? (
-        <Text className="text-xs tabular-nums text-foreground-muted">
-          {refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)}
-        </Text>
+      {pool.pace || nextRefill ? (
+        <View className="flex-row items-center justify-between gap-3">
+          <Text className="text-xs text-foreground-tertiary">
+            {pool.pace ? m(PACE_LABEL[pool.pace]) : ""}
+          </Text>
+          {nextRefill ? (
+            <Text className="text-xs tabular-nums text-foreground-tertiary">
+              {refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)}
+            </Text>
+          ) : null}
+        </View>
       ) : null}
-    </>
+    </View>
   );
-  const bar = (
-    <View
-      className="flex-row gap-1"
-      onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
-    >
+  const segmentedBar = (
+    <View className="flex-row gap-1">
       {pool.columns.map((member, index) => {
-        if (!member.window)
-          return (
-            <View
-              key={member.account.key}
-              className={wide ? "h-9 min-w-0 flex-1" : "h-7 min-w-0 flex-1"}
-            />
-          );
+        if (!member.window) {
+          return <View key={member.account.key} className="h-2.5 min-w-0 flex-1" />;
+        }
         const { account, window } = member;
+        const remaining = remainingPercent(window);
         const timeLeft = paceRemainingPercent(window, now);
-        const credits = account.limits.resetCredits?.availableCount ?? 0;
-        const resetsIn = resetLabels(window, now, m)?.compact;
+        const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
         return (
           <Pressable
             key={account.key}
+            hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel={
               timeLeft === null
                 ? gt("Segment {index}, {account}, {remaining}% left", {
                     index: index + 1,
                     account: accountName(account, m),
-                    remaining: remainingPercent(window),
+                    remaining,
                   })
                 : gt(
                     "Segment {index}, {account}, {remaining}% left, {timeLeft}% of the window left",
                     {
                       index: index + 1,
                       account: accountName(account, m),
-                      remaining: remainingPercent(window),
+                      remaining,
                       timeLeft,
                     },
                   )
             }
             accessibilityHint={gt("Show account details")}
             onPress={() => openAccount(account)}
-            className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
+            className="min-w-0 flex-1 active:opacity-60"
           >
-            <PaceGap timeLeft={timeLeft}>
-              <View className="absolute inset-0 rounded-md bg-subtle" />
-              <View className="absolute inset-0 overflow-hidden rounded-md">
-                <AccountSegment
-                  remaining={remainingPercent(window)}
-                  color={normalizeProviderAccentColor(account.accentColor) ?? color}
-                  refillPercent={window.resetsAt ? member.refillPercent : 0}
-                />
-              </View>
-            </PaceGap>
-            {inlineLabels ? (
-              <View
-                pointerEvents="none"
-                className="absolute inset-0 flex-row items-center justify-between gap-2 overflow-hidden rounded-md px-2"
-              >
-                <View className="min-w-0 shrink flex-row items-center gap-1.5">
-                  {account.email ? <AccountChip email={account.email} /> : null}
-                  {account.email && !(account.displayName && inlineName) ? null : (
-                    <Text
-                      numberOfLines={1}
-                      className="min-w-0 shrink text-xs font-t3-medium text-foreground"
-                    >
-                      {accountName(account, m)}
-                    </Text>
-                  )}
-                  <Text className="text-sm font-t3-bold tabular-nums text-foreground">
-                    {remainingPercent(window)}%
-                  </Text>
-                </View>
-                {inlineReset && (resetsIn || credits) ? (
-                  <View className="shrink-0 flex-row items-center gap-1 rounded bg-grouped-card/85 px-1.5 py-0.5">
-                    {resetsIn ? (
-                      <>
-                        <SymbolView
-                          name="arrow.clockwise"
-                          size={11}
-                          tintColorClassName="accent-foreground-muted"
-                        />
-                        <Text className="text-xs tabular-nums text-foreground-muted">
-                          {resetsIn}
-                        </Text>
-                      </>
-                    ) : null}
-                    {credits ? (
-                      <>
-                        <SymbolView name="ticket" size={12} tintColorClassName="accent-icon" />
-                        <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-                          {credits}
-                        </Text>
-                      </>
-                    ) : null}
-                  </View>
-                ) : null}
-              </View>
-            ) : (
-              <View
-                pointerEvents="none"
-                className="absolute inset-0 items-center justify-center overflow-hidden rounded-md"
-              >
-                <Text
-                  numberOfLines={1}
-                  className="max-w-full shrink text-xs font-t3-medium tabular-nums text-foreground"
-                >
-                  {index + 1}
-                </Text>
-              </View>
-            )}
+            <LimitProgressBar
+              remaining={remaining}
+              color={segmentColor}
+              timeLeft={timeLeft}
+              compact
+            />
           </Pressable>
         );
       })}
     </View>
   );
   const legend = (
-    <View>
+    <View className="gap-0.5 pt-0.5">
       {pool.columns.map(({ account, window }, index) => {
         if (!window) return null;
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
+        const remaining = remainingPercent(window);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const reset = resetLabels(window, now, m);
         const resetsIn = reset?.full;
@@ -366,7 +405,7 @@ function PoolWindowCard({
                     {
                       index: index + 1,
                       account: accountName(account, m),
-                      remaining: remainingPercent(window),
+                      remaining,
                       resetsIn,
                       credits,
                     },
@@ -375,7 +414,7 @@ function PoolWindowCard({
                   ? gt("Segment {index}, {account}, {remaining}% left, {resetsIn}", {
                       index: index + 1,
                       account: accountName(account, m),
-                      remaining: remainingPercent(window),
+                      remaining,
                       resetsIn,
                     })
                   : credits
@@ -384,62 +423,38 @@ function PoolWindowCard({
                         {
                           index: index + 1,
                           account: accountName(account, m),
-                          remaining: remainingPercent(window),
+                          remaining,
                           credits,
                         },
                       )
                     : gt("Segment {index}, {account}, {remaining}% left", {
                         index: index + 1,
                         account: accountName(account, m),
-                        remaining: remainingPercent(window),
+                        remaining,
                       })
             }
             accessibilityHint={gt("Show account details")}
             onPress={() => openAccount(account)}
-            className="min-h-[44px] flex-row items-center gap-2 active:opacity-60"
+            className="flex-row items-center gap-2 py-1.5 active:opacity-60"
           >
-            <View className="relative size-5 items-center justify-center overflow-hidden rounded-md bg-subtle-strong">
+            {account.email ? (
+              <AccountChip email={account.email} />
+            ) : (
               <View
-                pointerEvents="none"
-                className="absolute inset-0"
-                style={{ backgroundColor: segmentColor, opacity: 0.35 }}
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: segmentColor }}
               />
-              <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-                {index + 1}
-              </Text>
-            </View>
+            )}
             <Text
               numberOfLines={1}
-              className="min-w-0 flex-1 text-sm font-t3-medium text-foreground"
+              className="min-w-0 flex-1 text-xs font-t3-medium text-foreground-muted"
             >
               {accountName(account, m)}
             </Text>
-            <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-              {remainingPercent(window)}%
+            <Text className="text-xs font-t3-medium tabular-nums text-foreground">
+              {remaining}%
             </Text>
-            <View className="flex-row items-center gap-1">
-              {resetsIn ? (
-                <>
-                  <SymbolView
-                    name="arrow.clockwise"
-                    size={12}
-                    tintColorClassName="accent-foreground-muted"
-                  />
-                  <Text className="text-xs tabular-nums text-foreground-muted">
-                    {reset?.compact}
-                  </Text>
-                </>
-              ) : null}
-              {credits ? (
-                <>
-                  {resetsIn ? <Text className="text-xs text-foreground-tertiary">·</Text> : null}
-                  <SymbolView name="ticket" size={13} tintColorClassName="accent-icon" />
-                  <Text className="text-xs font-t3-medium tabular-nums text-foreground">
-                    {credits}
-                  </Text>
-                </>
-              ) : null}
-            </View>
+            <ResetMeta resetCompact={reset?.compact} credits={credits} />
           </Pressable>
         );
       })}
@@ -447,19 +462,19 @@ function PoolWindowCard({
   );
   if (wide) {
     return (
-      <View className="flex-row items-center gap-6 rounded-[24px] border-continuous bg-grouped-card p-4">
-        <View className="w-44 gap-1">{summary}</View>
-        <View className="min-w-0 flex-1 gap-1">
-          {bar}
-          {inlineLabels ? null : legend}
+      <View className="flex-row items-start gap-6 px-4 py-3.5">
+        <View className="w-48">{summary}</View>
+        <View className="min-w-0 flex-1 gap-2">
+          {segmentedBar}
+          {legend}
         </View>
       </View>
     );
   }
   return (
-    <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+    <View className="gap-2 px-4 py-3">
       {summary}
-      {bar}
+      {segmentedBar}
       {legend}
     </View>
   );
@@ -488,7 +503,7 @@ export function UsageLimitsSection({
   const colors = useProviderColors();
   const gt = useGT();
   return (
-    <View className="gap-6">
+    <View className="gap-5">
       {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
@@ -501,41 +516,55 @@ export function UsageLimitsSection({
       ) : null}
       {pools.map((pool) => {
         const windows = displayLimitWindows(pool);
+        const providerName = providerClients.get(pool.driver)?.label ?? pool.driver;
+        const singleAccount = pool.accounts.length === 1 ? pool.accounts[0] : null;
+        const singleAccountName =
+          singleAccount && singleAccount.displayName && singleAccount.displayName !== providerName
+            ? singleAccount.displayName
+            : null;
         return (
-          <Fragment key={pool.driver}>
-            <View className="gap-3">
-              <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
+          <View key={pool.driver} className="gap-2">
+            <View className="flex-row items-center gap-1.5 px-1">
+              <ProviderIcon provider={pool.driver} size={15} />
+              <Text className="text-xs font-t3-semibold text-foreground-muted">{providerName}</Text>
+              {singleAccountName ? (
+                <Text numberOfLines={1} className="shrink text-xs text-foreground-tertiary">
+                  · {singleAccountName}
                 </Text>
-              </View>
-              {windows.map((window) => {
+              ) : null}
+            </View>
+            <View className="overflow-hidden rounded-2xl border border-border-subtle bg-grouped-card">
+              {windows.map((window, index) => {
                 const details =
                   pool.driver === "cursor"
                     ? cursorUsageWindowDetails(window.id, pool, m)
                     : undefined;
                 return (
-                  <PoolWindowCard
-                    key={`${window.kind}:${window.id}`}
-                    pool={window}
-                    color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                    now={now}
-                    environmentIds={
-                      selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                    }
-                    label={details?.label}
-                    description={details?.description}
-                    wide={wide}
-                  />
+                  <View key={`${window.kind}:${window.id}`}>
+                    {index > 0 ? <View className="mx-4 border-t border-border-subtle" /> : null}
+                    <PoolWindowRow
+                      pool={window}
+                      color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+                      now={now}
+                      environmentIds={
+                        selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
+                      }
+                      label={details?.label}
+                      description={details?.description}
+                      wide={wide}
+                    />
+                  </View>
                 );
               })}
             </View>
-          </Fragment>
+          </View>
         );
       })}
       {externalLinks.map((link) => (
-        <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
+        <View
+          key={link.url}
+          className="gap-3 rounded-2xl border border-border-subtle bg-grouped-card p-4"
+        >
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
           <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
           {link.message ? (
@@ -571,12 +600,11 @@ export function UsageLimitsSection({
               </Text>
             ))}
             {failedLabels.length > 0 ? (
-              <Text className="text-sm font-t3-medium text-warning-foreground">
-                <T>
-                  <Var>{failedLabels.join(", ")}</Var> could not refresh limits. Showing the last
-                  known values.
-                </T>
-              </Text>
+              <ErrorText className="text-sm font-t3-medium text-warning-foreground">
+                {gt("{environments} could not refresh limits. Showing the last known values.", {
+                  environments: failedLabels.join(", "),
+                })}
+              </ErrorText>
             ) : null}
           </View>
         </View>
@@ -655,7 +683,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
             </View>
-            <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+            <View className="gap-3 rounded-2xl border border-border-subtle bg-grouped-card p-4">
               <Text className="text-sm font-t3-medium text-foreground">{window.label}</Text>
               <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
                 <T>
@@ -690,7 +718,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                 </Text>
               ) : null}
             </View>
-            <View className="gap-2 rounded-[24px] border-continuous bg-grouped-card p-4">
+            <View className="gap-2 rounded-2xl border border-border-subtle bg-grouped-card p-4">
               <Text className="text-sm font-t3-medium text-foreground">
                 {account.environments.length
                   ? gt("Signed in", {
@@ -709,7 +737,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               )}
             </View>
             {account.redeem && account.limits.resetCredits ? (
-              <View className="gap-3 rounded-[24px] border-continuous bg-grouped-card p-4">
+              <View className="gap-3 rounded-2xl border border-border-subtle bg-grouped-card p-4">
                 <Text className="text-sm font-t3-medium text-foreground">
                   <T>Reset credits</T>
                 </Text>

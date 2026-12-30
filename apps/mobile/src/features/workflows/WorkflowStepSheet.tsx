@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -102,9 +103,12 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
               })}
             </Card>
           ) : beat === undefined ? (
-            <Text className="pt-6 text-center text-sm text-foreground-muted">
+            <ErrorText
+              enabled={!!(detail.error || live.error)}
+              className="pt-6 text-center text-sm text-foreground-muted"
+            >
               {detail.error ?? live.error ?? gt("Loading the step…")}
-            </Text>
+            </ErrorText>
           ) : (
             <BeatCard
               beat={beat}

@@ -163,6 +163,7 @@ export function PullRequestFilterSearchScreen({
               <AppActivityIndicator className="my-8" />
             ) : (
               <EmptyState
+                error={hosted.failed}
                 title={
                   hosted.failed
                     ? gt("Couldn't search the host")

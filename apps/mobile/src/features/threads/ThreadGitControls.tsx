@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import { msg, useGT, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -184,7 +185,8 @@ function useThreadGitControlModel(props: ThreadGitMenuProps) {
       return;
     }
     if (!(await openPullRequest(prUrl))) {
-      Dialog.alert(
+      Dialog.threadError(
+        threadId,
         gt(
           "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
           { term },
@@ -340,6 +342,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   const model = useThreadGitControlModel(props);
   const gt = useGT();
   const messages = useMessages();
+  if (!builtinGitEnabled) return null;
   // A plain folder that tracks repositories has no branch of its own; its turns still have diffs.
   const repositoriesOnly = !model.isRepo && props.tracksRepositories === true;
   return {

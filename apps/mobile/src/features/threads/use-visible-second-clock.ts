@@ -25,3 +25,8 @@ export function useVisibleSecondClock(enabled: boolean): number {
     secondTick.getSnapshot,
   );
 }
+
+/** Shared elapsed clock enabled while `startedAtMs` is non-null. */
+export function useVisibleElapsedClock(startedAtMs: number | null): number {
+  return useVisibleSecondClock(startedAtMs !== null);
+}

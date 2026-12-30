@@ -1,3 +1,4 @@
+import { builtinGitEnabled, devicePanelEnabled, hostedBrowserEnabled } from "./lib/coreWorkbench";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -50,6 +51,7 @@ import {
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
+import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
 import { AdaptiveWorkspaceLayout } from "./features/layout/AdaptiveWorkspaceLayout";
@@ -68,6 +70,7 @@ import { GitCommitSheet } from "./features/threads/git/GitCommitSheet";
 import { GitConfirmSheet } from "./features/threads/git/GitConfirmSheet";
 import { GitOverviewSheet } from "./features/threads/git/GitOverviewSheet";
 import { ThreadPullRequestsSheet } from "./features/threads/ThreadPullRequestsSheet";
+import { NativeAgentDetails } from "./features/threads/NativeAgentDetails";
 import { ThreadAgentsSheet } from "./features/threads/ThreadAgentsSheet";
 import { LinkedThreadSheet } from "./features/threads/LinkedThreadSheet";
 import { ThreadGuestShareSheet } from "./features/threads/ThreadGuestShareSheet";
@@ -98,6 +101,8 @@ import { NewTaskFlowProvider } from "./features/threads/new-task-flow-provider";
 import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
 import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
+import { SettingsPluginsRouteScreen } from "./features/settings/SettingsPluginsRouteScreen";
+import { PluginRouteScreen } from "./features/plugins/PluginRouteScreen";
 import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
@@ -111,6 +116,7 @@ import {
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
+import { SettingsDefaultModelPickerRouteScreen } from "./features/settings/SettingsDefaultModelPickerRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
   SettingsThreadsRouteScreen,
@@ -182,9 +188,12 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
+  SettingsDefaultModel: msg("Default model"),
   SettingsAbout: msg("About"),
   SettingsEnvironmentNew: msg("Add Environment"),
   SettingsArchive: msg("Archive", { $context: "noun, settings page of archived threads" }),
+  SettingsPlugins: msg("Plugins"),
+  PluginPage: msg("Plugin"),
   SettingsNavigation: msg("Navigation tabs"),
   SettingsAppearance: msg("Appearance"),
   SettingsProjectGrouping: msg("General"),
@@ -258,11 +267,13 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsEnvironmentSourceControl: createNativeStackScreen({
+    if: () => builtinGitEnabled,
     screen: SettingsEnvironmentSourceControlRouteScreen,
     linking: "settings/source-control",
     options: settingsPage(),
   }),
   SettingsSourceControlProvider: createNativeStackScreen({
+    if: () => builtinGitEnabled,
     screen: SettingsSourceControlProviderRouteScreen,
     options: settingsPage(),
   }),
@@ -276,6 +287,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsWorktrees: createNativeStackScreen({
+    if: () => builtinGitEnabled,
     screen: SettingsWorktreesRouteScreen,
     linking: "settings/worktrees",
     options: settingsPage(),
@@ -305,6 +317,10 @@ const SETTINGS_SCREENS = {
     linking: "settings/thread-preferences",
     options: settingsPage(),
   }),
+  SettingsDefaultModel: createNativeStackScreen({
+    screen: SettingsDefaultModelPickerRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
+  }),
   SettingsAbout: createNativeStackScreen({
     screen: SettingsAboutRouteScreen,
     linking: "settings/about",
@@ -318,6 +334,11 @@ const SETTINGS_SCREENS = {
   SettingsArchive: createNativeStackScreen({
     screen: ArchivedThreadsRouteScreen,
     linking: "settings/archive",
+    options: settingsPage(),
+  }),
+  SettingsPlugins: createNativeStackScreen({
+    screen: SettingsPluginsRouteScreen,
+    linking: "settings/plugins",
     options: settingsPage(),
   }),
   SettingsNavigation: createNativeStackScreen({
@@ -430,11 +451,13 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsAuth: createNativeStackScreen({
+    if: hasCloudPublicConfig,
     screen: SettingsAuthRouteScreen,
     linking: "settings/auth",
     options: { headerShown: false, presentation: "modal" },
   }),
   SettingsWaitlist: createNativeStackScreen({
+    if: hasCloudPublicConfig,
     screen: SettingsAuthRouteScreen,
     linking: "settings/waitlist",
     options: { headerShown: false, presentation: "modal" },
@@ -670,11 +693,13 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute(),
     }),
     NewTaskBranch: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       linking: "new/draft/branch",
       screen: NewTaskBranchPickerRouteScreen,
       options: pageRoute(),
     }),
     NewTaskRepositories: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       linking: "new/draft/repositories",
       screen: NewTaskRepositoriesPickerRouteScreen,
       options: pageRoute(),
@@ -686,11 +711,13 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute(),
     }),
     AddProjectRepository: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       linking: "new/add-project/repository",
       screen: AddProjectRepositoryRoute,
       options: pageRoute(),
     }),
     AddProjectDestination: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       linking: "new/add-project/destination",
       screen: AddProjectDestinationRoute,
       options: pageRoute(),
@@ -701,6 +728,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: pageRoute(),
     }),
     AddProjectNew: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       linking: "new/add-project/new",
       screen: AddProjectNewRoute,
       options: pageRoute(),
@@ -735,26 +763,31 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: modalRoute({ header: "glass", itemStyle: "editor", duoMinimize: "onScrollUp" }),
     }),
     ThreadDevicePreview: createNativeStackScreen({
+      if: () => devicePanelEnabled,
       screen: DevicePreviewRouteScreen,
       linking: `${THREAD_LINKING_PREFIX}/devices`,
       options: immersiveRoute({ hideSystemBars: true }),
     }),
     ThreadBrowserPreview: createNativeStackScreen({
+      if: () => hostedBrowserEnabled,
       screen: BrowserPreviewRouteScreen,
       linking: `${THREAD_LINKING_PREFIX}/browser`,
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadLocalPreview: createNativeStackScreen({
+      if: () => hostedBrowserEnabled,
       screen: LocalPreviewRouteScreen,
       linking: "environments/:environmentId/local-preview",
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadReview: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       screen: ReviewSheet,
       linking: `${THREAD_LINKING_PREFIX}/review`,
       options: pageRoute(),
     }),
     ThreadReviewComment: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       screen: ReviewCommentComposerSheet,
       linking: `${THREAD_LINKING_PREFIX}/review-comment`,
       options: sheetRoute({ detent: 0.55, android: "fullScreen" }),
@@ -773,6 +806,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: McpAppFullscreenScreen,
       linking: `${THREAD_LINKING_PREFIX}/apps/:itemId`,
       options: { ...modalRoute({ header: "solid" }), gestureEnabled: false },
+    }),
+    PluginPage: createNativeStackScreen({
+      screen: PluginRouteScreen,
+      linking: "plugins/:environmentId/:pluginId",
+      options: pageRoute({ header: "solid" }),
     }),
     ThreadAttachment: createNativeStackScreen({
       screen: AttachmentFileScreen,
@@ -800,6 +838,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ThreadBackgroundWorkSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
     }),
+    NativeAgentDetails: createNativeStackScreen({
+      screen: NativeAgentDetails,
+      options: pageRoute({ header: "solid" }),
+    }),
     ThreadAgents: createNativeStackScreen({
       screen: ThreadAgentsSheet,
       options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.9 }),
@@ -818,6 +860,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.5 }),
     }),
     GitOverview: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       screen: GitOverviewSheet,
       linking: `${THREAD_LINKING_PREFIX}/git`,
       options: sheetRoute({ detent: 0.55 }),
@@ -828,16 +871,19 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.55 }),
     }),
     GitCommit: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       screen: GitCommitSheet,
       linking: `${THREAD_LINKING_PREFIX}/git/commit`,
       options: sheetRoute({ detent: 0.8, androidFit: true }),
     }),
     GitBranches: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       screen: GitBranchesSheet,
       linking: `${THREAD_LINKING_PREFIX}/git/branches`,
       options: sheetRoute({ detent: 0.55, androidFit: true }),
     }),
     GitConfirm: createNativeStackScreen({
+      if: () => builtinGitEnabled,
       screen: GitConfirmSheet,
       linking: `${THREAD_LINKING_PREFIX}/git-confirm`,
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7, androidFit: true }),
@@ -849,6 +895,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: modalRoute({ header: "solid" }),
     }),
     ConnectOnboarding: createNativeStackScreen({
+      if: hasCloudPublicConfig,
       screen: ConnectOnboardingRouteScreen,
       linking: "connect-onboarding",
       options: sheetRoute({

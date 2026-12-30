@@ -126,7 +126,7 @@ export function usePullRequestListActions(
     setBusyKey(null);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.error(
         gt(
           "Couldn't update this {term, select, mr {merge request} cr {change request} other {pull request}}",
           { term: changeRequestTermKind(terminology) },

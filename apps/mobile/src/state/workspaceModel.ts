@@ -32,6 +32,7 @@ export interface WorkspaceState extends WorkspaceConnectionState {
   readonly hasPendingShellSnapshot: boolean;
   readonly hasSyncingConnectedEnvironment: boolean;
   readonly shellSnapshotError: string | null;
+  readonly pendingShellEnvironmentCount?: number;
 }
 
 function overallConnectionState(

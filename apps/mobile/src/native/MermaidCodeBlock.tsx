@@ -1,7 +1,8 @@
+import { useErrorCopy } from "../components/ui/useErrorCopy";
 import * as Hash from "effect/Hash";
 import { File, Paths } from "expo-file-system";
 import * as Haptics from "expo-haptics";
-import { T, useGT, Var } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import type { DiagramType } from "pele/lazy";
 import { Suspense, use, useRef, useState } from "react";
 import { PixelRatio, Platform, Pressable, StyleSheet, Text, View } from "react-native";
@@ -145,6 +146,8 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
       : diagram.reason === "load"
         ? gt("The diagram renderer failed to load.")
         : (diagram.message ?? gt("The diagram could not be rendered."));
+  const errorMessage = gt("Unable to render diagram: {error}", { error: diagramError ?? "" });
+  const { copy, label: copyLabel, hint: copyHint } = useErrorCopy(errorMessage);
   const svg =
     diagram?.status === "ready"
       ? mermaidSvgForNative(diagram.svg, {
@@ -226,10 +229,17 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
     >
       <View style={styles.content}>
         {diagram?.status === "error" ? (
-          <Text style={[styles.error, { color: secondaryColor, fontSize: codeFontSize * 0.85 }]}>
-            <T>
-              Unable to render diagram: <Var>{diagramError}</Var>
-            </T>
+          <Text
+            accessibilityLabel={errorMessage}
+            accessibilityHint={copyHint}
+            accessibilityActions={[{ name: "copy", label: copyLabel }]}
+            onLongPress={copy}
+            onAccessibilityAction={(event) => {
+              if (event.nativeEvent.actionName === "copy") copy();
+            }}
+            style={[styles.error, { color: secondaryColor, fontSize: codeFontSize * 0.85 }]}
+          >
+            {errorMessage}
           </Text>
         ) : null}
         {svg && diagram?.status === "ready" && !showCode ? (

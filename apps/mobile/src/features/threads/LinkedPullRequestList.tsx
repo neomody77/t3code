@@ -129,7 +129,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
       onPress={() => {
         void props.openPullRequest(link.url).then((opened) => {
           if (!opened)
-            Dialog.alert(
+            Dialog.error(
               gt(
                 "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
                 { term },

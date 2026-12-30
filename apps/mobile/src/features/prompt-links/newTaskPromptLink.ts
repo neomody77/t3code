@@ -228,7 +228,7 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
   try {
     await waitForComposerDraftsLoaded();
   } catch {
-    Dialog.alert(
+    Dialog.error(
       m(msg("Could not open link")),
       m(msg("Drafts could not be loaded, so the prompt was not added.")),
     );
@@ -302,7 +302,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
       .map((environment) => environment.environmentId),
   );
   if (environmentId === null) {
-    Dialog.alert(
+    Dialog.error(
       m(msg("Could not start without a project")),
       m(msg("No connected environment offers threads without a project.")),
     );
@@ -317,7 +317,7 @@ async function openScratchDraft(request: LinkedDraftRequest) {
   if (result._tag === "Failure") {
     if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.error(
         m(msg("Could not start without a project")),
         error instanceof Error
           ? (errorDisplayMessage(error, m) ?? error.message)
@@ -336,7 +336,7 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
     appAtomRegistry.get(workspaceConnections.environmentsAtom)[0]?.environmentId ??
     null;
   if (environmentId === null) {
-    Dialog.alert(m(msg("Could not clone")), m(msg("Connect an environment first.")));
+    Dialog.error(m(msg("Could not clone")), m(msg("Connect an environment first.")));
     return;
   }
   const prompt =
@@ -372,7 +372,7 @@ function resolveLink(linkSearch: string) {
   const threads = appAtomRegistry.get(environmentThreadShells.threadShellsAtom);
   const parsed = parseNewThreadLink(linkSearch, m);
   if (!parsed.ok) {
-    Dialog.alert(m(msg("Could not open link")), parsed.error);
+    Dialog.error(m(msg("Could not open link")), parsed.error);
     return;
   }
   const link = parsed.value;

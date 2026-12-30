@@ -18,6 +18,7 @@ vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
 }));
 vi.mock("./preload-workspace-file", () => ({ preloadWorkspaceFileContents: () => {} }));
 vi.mock("./FileTreeBrowser", () => ({ FileTreeBrowser: () => null }));
+vi.mock("./useWorkspaceFileDownload", () => ({ useWorkspaceFileDownload: () => ({ busy: false }) }));
 vi.mock("./useFileTreeEntries", () => ({
   useFileTreeEntries: (input: { cwd: string | null; searchQuery: string }) => {
     queries.push({ cwd: input.cwd, searchQuery: input.searchQuery });
@@ -50,6 +51,7 @@ it("starts unfiltered when the mounted pane switches to another workspace", () =
       root.render(
         <ThreadFileNavigatorPane
           cwd={cwd}
+          threadId={null}
           environmentId={EnvironmentId.make("env")}
           projectName="Files"
           selectedPath={null}

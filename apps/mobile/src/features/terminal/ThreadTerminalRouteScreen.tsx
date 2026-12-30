@@ -355,6 +355,7 @@ export function ThreadTerminalRouteScreen(props: ThreadTerminalRouteScreenProps)
     return (
       <View className="flex-1 bg-screen">
         <EmptyState
+          error={true}
           title={gt("Thread unavailable")}
           detail={gt("This terminal route needs an active thread and workspace.")}
         />
@@ -767,7 +768,12 @@ function ThreadTerminal(props: {
           input: { threadId: selectedThread.id, terminalId, deleteHistory: true },
         });
         if (AsyncResult.isSuccess(result)) exitNavigation.exited();
-        else Dialog.alert(gt("Couldn't close terminal"), gt("Check the connection and try again."));
+        else
+          Dialog.threadError(
+            selectedThread.id,
+            gt("Couldn't close terminal"),
+            gt("Check the connection and try again."),
+          );
       },
     });
   };
@@ -861,6 +867,7 @@ function ThreadTerminal(props: {
     return (
       <View className="flex-1 bg-screen">
         <EmptyState
+          error={true}
           title={gt("Terminal unavailable")}
           detail={gt(
             "This thread does not have a workspace root yet, so there is nowhere to open a shell.",
@@ -947,6 +954,7 @@ function ThreadTerminal(props: {
             />
           ) : !canReadTerminal && !canOperateTerminal ? (
             <EmptyState
+              error={true}
               title={
                 terminalSession.error
                   ? gt("Could not check terminal access")
@@ -959,7 +967,12 @@ function ThreadTerminal(props: {
             />
           ) : canOperateTerminal && launchLocation === null ? (
             sessionsError !== null ? (
-              <EmptyState title={gt("Could not load terminals")} detail={sessionsError} />
+              <EmptyState
+                threadId={selectedThread.id}
+                error={true}
+                title={gt("Could not load terminals")}
+                detail={sessionsError}
+              />
             ) : (
               <EmptyState
                 title={gt("Loading terminals")}
@@ -972,14 +985,24 @@ function ThreadTerminal(props: {
               detail={gt("Reading existing terminal sessions.")}
             />
           ) : !canOperateTerminal && !hasTerminalTarget && sessionsError !== null ? (
-            <EmptyState title={gt("Could not load terminals")} detail={sessionsError} />
+            <EmptyState
+              threadId={selectedThread.id}
+              error={true}
+              title={gt("Could not load terminals")}
+              detail={sessionsError}
+            />
           ) : !canOperateTerminal && !hasTerminalTarget ? (
             <EmptyState
               title={gt("No terminal sessions")}
               detail={gt("Existing terminals will appear here when another client opens one.")}
             />
           ) : terminal.error !== null && (!canOperateTerminal || terminal.status === "error") ? (
-            <EmptyState title={gt("Terminal unavailable")} detail={terminal.error} />
+            <EmptyState
+              threadId={selectedThread.id}
+              error={true}
+              title={gt("Terminal unavailable")}
+              detail={terminal.error}
+            />
           ) : (
             <>
               <View

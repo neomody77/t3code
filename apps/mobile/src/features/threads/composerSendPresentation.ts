@@ -6,7 +6,7 @@ import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
-import type { FollowUpBehavior } from "../../lib/followUpBehavior";
+import { resolveFollowUpAction, type FollowUpBehavior } from "../../lib/followUpBehavior";
 
 export interface ComposerSendPresentation {
   readonly label: string;
@@ -46,7 +46,8 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
-  if (!input.running) {
+  const action = resolveFollowUpAction(input);
+  if (action === null) {
     return {
       label: input.deliveryDeferred
         ? resolve(ACTION_LABEL.queue)
@@ -57,7 +58,6 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
   const alternate = alternateComposerDispatchAction(action);
   return {
     label: resolve(ACTION_LABEL[action]),

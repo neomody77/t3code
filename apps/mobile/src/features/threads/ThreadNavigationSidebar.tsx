@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -11,6 +12,13 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  buildEnvironmentLabelCatalog,
+  knownThreadTags,
+  summarizeThreadLabels,
+  threadTagSearchQuery,
+  type EnvironmentLabelCatalogEntry,
+} from "@t3tools/client-runtime/thread-tags";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
@@ -22,7 +30,6 @@ import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSw
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useProjects } from "../../state/entities";
@@ -38,6 +45,7 @@ import {
   type PendingNewTask,
 } from "../../state/use-pending-new-tasks";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
+import { openThreadLabelFilters } from "../../state/thread-labels";
 import { useWorkspaceState } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useThreadListV2 } from "./useThreadListV2";
@@ -62,6 +70,7 @@ import { useFabScroll } from "../home/FabScrollContext";
 import { WorkspaceListHeader } from "../layout/workspace/WorkspaceListHeader";
 import { WorkspaceSidebarColumn } from "../layout/workspace/WorkspaceSidebarColumn";
 import {
+  ThreadListV2LabelFolderHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -81,6 +90,35 @@ import {
 } from "./threadListV2";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+
+function buildEnvLabelCatalogByEnv(
+  launchingThreads: ReadonlyArray<EnvironmentThreadShell>,
+  folderTagsByEnvironmentId: ReadonlyMap<
+    EnvironmentThreadShell["environmentId"],
+    ReadonlySet<string>
+  >,
+): Map<string, readonly EnvironmentLabelCatalogEntry[]> {
+  const envIds = new Set<EnvironmentThreadShell["environmentId"]>();
+  for (const thread of launchingThreads) envIds.add(thread.environmentId);
+  for (const envId of folderTagsByEnvironmentId.keys()) envIds.add(envId);
+  const entries = launchingThreads
+    .filter((thread) => thread.archivedAt === null)
+    .map((thread) => ({
+      environmentId: thread.environmentId,
+      tags: thread.source.tags ?? [],
+    }));
+  const map = new Map<string, readonly EnvironmentLabelCatalogEntry[]>();
+  for (const envId of envIds) {
+    map.set(
+      envId,
+      buildEnvironmentLabelCatalog({
+        knownTags: knownThreadTags(entries, envId),
+        folderTags: folderTagsByEnvironmentId.get(envId) ?? new Set(),
+      }),
+    );
+  }
+  return map;
+}
 
 type SidebarListItem =
   | ThreadListV2ListItem
@@ -148,6 +186,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     setThreadAutoSettle,
     moveThread,
     renameThread,
+    editThreadLabels,
+    toggleThreadLabel,
+    exportThread,
     regenerateThreadTitle,
   } = useThreadListActions();
   const pendingTasks = usePendingNewTasks();
@@ -217,7 +258,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const selectedProjectScope = resolveHomeProjectFilterScope(projectScopes, projects, options);
   const threadSearch = useThreadSearch(
     searchEnvironmentIds,
-    props.searchQuery,
+    threadTagSearchQuery(props.searchQuery) === null ? props.searchQuery : "",
     selectedProjectScope === null
       ? {}
       : { projectIds: selectedProjectScope.projectRefs.map((ref) => ref.projectId) },
@@ -251,9 +292,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    expandedLabelFolders,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleLabelFolder,
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
@@ -263,6 +306,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
     snoozePresetsByEnvironmentId,
+    folderTagsByEnvironmentId,
     pinningEnvironmentIds,
     autoSettleOptOutEnvironmentIds,
     pinReorderEnvironmentIds,
@@ -296,6 +340,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
+    folderTagsByEnvironment: folderTagsByEnvironmentId,
+    expandedLabelFolders,
     selectedThreadKey,
   });
   const listItems: readonly SidebarListItem[] =
@@ -377,6 +423,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     }
     return false;
   };
+  const envLabelCatalogByEnv = useMemo(
+    () => buildEnvLabelCatalogByEnv(launchingThreads, folderTagsByEnvironmentId),
+    [folderTagsByEnvironmentId, launchingThreads],
+  );
   const renderListItem = ({ item }: { readonly item: SidebarListItem }) => {
     switch (item.type) {
       case "v2-pending": {
@@ -462,6 +512,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             onDeleteThread={confirmDeleteThread}
             onArchiveThread={archiveThread}
             onRenameThread={renameThread}
+            onEditThreadLabels={editThreadLabels}
+            onToggleThreadLabel={toggleThreadLabel}
+            onExportThread={exportThread}
+            folderTag={item.item.folderTag}
+            envLabelCatalog={envLabelCatalogByEnv.get(thread.environmentId)}
             onRegenerateThreadTitle={regenerateThreadTitle}
             titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
             settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
@@ -490,6 +545,18 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           />
         );
       }
+      case "v2-label-folder":
+        return (
+          <ThreadListV2LabelFolderHeader
+            tag={item.tag}
+            count={item.count}
+            expanded={item.expanded}
+            disabled={item.disabled}
+            statusDot={item.statusDot}
+            onToggle={toggleLabelFolder}
+            pane="sidebar"
+          />
+        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader
@@ -534,6 +601,27 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         );
     }
   };
+  const labelSummaries = useMemo(
+    () =>
+      summarizeThreadLabels({
+        threads: launchingThreads
+          .filter(
+            (thread) =>
+              thread.archivedAt === null &&
+              (options.selectedEnvironmentId === null ||
+                thread.environmentId === options.selectedEnvironmentId),
+          )
+          .map((thread) => ({
+            environmentId: thread.environmentId,
+            tags: thread.source.tags ?? [],
+          })),
+        folderTagsByEnvironment: folderTagsByEnvironmentId,
+      }),
+    [folderTagsByEnvironmentId, launchingThreads, options.selectedEnvironmentId],
+  );
+  const activeFilterTag = props.searchQuery.trim().startsWith("-#")
+    ? null
+    : threadTagSearchQuery(props.searchQuery);
   const header = (
     <WorkspaceListHeader
       accessibilityLabel={gt("{appName}, Threads", { appName: "T3 Code" })}
@@ -546,7 +634,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         accessibilityLabel: gt("Search threads"),
       }}
       filter={{
-        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
+        customized:
+          options.selectedEnvironmentId !== null ||
+          selectedProjectKey !== null ||
+          activeFilterTag !== null,
         items: buildHomeListFilterMenuItems(
           {
             environments,
@@ -555,6 +646,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,
+            onEditLabelFilters: openThreadLabelFilters,
+            labels: labelSummaries,
+            activeTag: activeFilterTag,
+            onSelectTag: (tag) => props.onSearchQueryChange(tag ? `#${tag}` : ""),
           },
           messages,
         ),
@@ -572,7 +667,14 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.hasConnectingEnvironment;
   const listEmpty = (
     <View>
-      <Text
+      <ErrorText
+        enabled={
+          !catalogState.isLoadingConnections &&
+          !showAddEnvironment &&
+          props.searchQuery.trim().length > 0 &&
+          !threadSearch.isPending &&
+          threadSearch.failed
+        }
         className={
           Platform.OS === "android"
             ? "px-4 py-4 text-center text-sm text-drawer-foreground-muted"
@@ -592,7 +694,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
               : selectedProjectScope !== null
                 ? gt("No threads in {project}", { project: selectedProjectScope.title })
                 : gt("No threads yet")}
-      </Text>
+      </ErrorText>
       {showAddEnvironment ? (
         <View className={Platform.OS === "android" ? "self-center" : "px-2"}>
           <Button

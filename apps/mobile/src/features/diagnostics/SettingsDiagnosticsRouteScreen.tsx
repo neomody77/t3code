@@ -1,3 +1,7 @@
+import { ClientDiagnosticsSection } from "./ClientDiagnosticsSection";
+import * as Dialog from "../../components/ui/Dialog";
+import { clearSendLog, copySendLog } from "../../persistence/send-log";
+import { ErrorText } from "../../components/ui/ErrorText";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
@@ -80,6 +84,74 @@ function appIdentity() {
   };
 }
 
+function SendLogSection() {
+  const gt = useGT();
+  const [status, setStatus] = useState<
+    "idle" | "copying" | "clearing" | "copied" | "empty" | "failed" | "cleared"
+  >("idle");
+  const busy = status === "copying" || status === "clearing";
+  const copy = async () => {
+    setStatus("copying");
+    try {
+      setStatus(await copySendLog(tryCopyTextWithHaptic));
+    } catch {
+      setStatus("failed");
+    }
+  };
+  const confirmClear = () =>
+    Dialog.alert(gt("Clear send log?"), undefined, [
+      { text: gt("Cancel"), style: "cancel" },
+      {
+        text: gt("Clear"),
+        style: "destructive",
+        onPress: () => {
+          setStatus("clearing");
+          void clearSendLog().then(
+            () => setStatus("cleared"),
+            () => setStatus("failed"),
+          );
+        },
+      },
+    ]);
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Message delivery")}>
+        <SettingsActionRow
+          icon="doc.on.doc"
+          label={gt("Copy send log")}
+          disabled={busy}
+          loading={status === "copying"}
+          onPress={() => void copy()}
+        />
+        <SettingsActionRow
+          icon="trash"
+          tone="danger"
+          label={gt("Clear send log")}
+          disabled={busy}
+          loading={status === "clearing"}
+          onPress={confirmClear}
+        />
+      </SettingsSection>
+      <Text
+        accessibilityLiveRegion="polite"
+        className="px-2 text-sm leading-normal text-foreground-muted"
+      >
+        {status === "copied"
+          ? gt("Copied")
+          : status === "empty"
+            ? gt("Send log is empty")
+            : status === "cleared"
+              ? gt("Send log cleared")
+              : status === "failed"
+                ? gt("Could not access send log")
+                : gt(
+                    "This device keeps the last 5,000 send events, including IDs and timestamps. Message content is excluded.",
+                  )}
+      </Text>
+    </View>
+  );
+}
+
 export function SettingsDiagnosticsRouteScreen() {
   const insets = useSafeAreaInsets();
   const state = useCrashLogState();
@@ -103,6 +175,9 @@ export function SettingsDiagnosticsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <ClientDiagnosticsSection />
+        <SendLogSection />
+
         {crashReportingAvailable ? <CrashReportsSetting /> : null}
 
         <SettingsSection title={gt("Startup crashes")}>
@@ -232,9 +307,9 @@ function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: 
       <Text className="text-xs text-foreground-muted">
         {new Date(record.timestamp).toLocaleString()}
       </Text>
-      <Text selectable className="text-base leading-snug text-danger-foreground">
+      <ErrorText selectable className="text-base leading-snug text-danger-foreground">
         {record.description}
-      </Text>
+      </ErrorText>
       {record.frames.length > 0 ? (
         <Text selectable className="font-mono text-xs leading-snug text-foreground-muted">
           {record.frames.slice(0, 4).join("\n")}

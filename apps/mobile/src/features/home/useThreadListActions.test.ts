@@ -31,6 +31,8 @@ const state = vi.hoisted(() => ({
   }[],
   dialogs: [] as { onConfirm: () => void }[],
   alerts: [] as {
+    threadId?: string;
+    message?: string;
     title: string;
     buttons?: { text: string; onPress?: () => void }[];
   }[],
@@ -53,6 +55,8 @@ vi.mock("expo-haptics", () => ({
   ImpactFeedbackStyle: { Light: "light" },
 }));
 vi.mock("../../components/ui/Dialog", () => ({
+  threadError: (threadId: string, title: string, message: string) =>
+    state.alerts.push({ threadId, title, message }),
   alert: (title: string, _message: string, buttons?: { text: string; onPress?: () => void }[]) =>
     state.alerts.push({ title, buttons }),
   confirm: (dialog: { onConfirm: () => void }) => state.dialogs.push(dialog),
@@ -123,6 +127,12 @@ vi.mock("../../state/atom-registry", async () => {
 });
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => command,
+}));
+vi.mock("../../state/assets", () => ({
+  refreshAssetUrl: vi.fn(async () => null),
+}));
+vi.mock("../../lib/workspaceFileDownload", () => ({
+  downloadWorkspaceFile: vi.fn(async () => "saved"),
 }));
 vi.mock("../../state/use-thread-outbox", () => ({ queuedThreadKeysAtom: "queued-thread-keys" }));
 vi.mock("../../state/thread-order", () => ({
@@ -600,7 +610,14 @@ describe("thread action undo", () => {
   // regression: #21401 restore archive and thread action undo
   it("does not offer undo for a failed action", async () => {
     state.failedAction = "settle";
-    expect(await useThreadListActions().settleThread(makeThread())).toBe(false);
+    expect(
+      await useThreadListActions().settleThread(makeThread({ id: ThreadId.make("failed-row") })),
+    ).toBe(false);
+    expect(state.alerts.at(-1)).toEqual({
+      threadId: "failed-row",
+      title: "Could not settle thread",
+      message: "Server rejected action",
+    });
     expect(readThreadUndoNotice()).toBeNull();
   });
 

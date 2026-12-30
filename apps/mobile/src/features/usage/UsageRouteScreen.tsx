@@ -1,6 +1,10 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
-import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import {
+  ScreenScrollView as ScrollView,
+  ScreenScrollViewBottomInset,
+} from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
 import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
 import {
@@ -26,7 +30,7 @@ import {
 import { formatUsageContractMismatch, usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
-import { View } from "react-native";
+import { Platform, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -104,6 +108,7 @@ function UsageScreen(props: {
     accessibilityLabel: m(option.accessibilityLabel),
   }));
   const insets = useSafeAreaInsets();
+  const bottomInset = use(ScreenScrollViewBottomInset);
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
@@ -255,7 +260,10 @@ function UsageScreen(props: {
           showsVerticalScrollIndicator={false}
           className="flex-1"
           contentContainerClassName="px-5 pt-4"
-          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+          contentContainerStyle={{
+            paddingBottom:
+              Math.max(insets.bottom, 18) + 18 + (Platform.OS === "android" ? bottomInset : 0),
+          }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
             showingLimits || canReadDiagnostics ? (
@@ -266,7 +274,12 @@ function UsageScreen(props: {
             ) : undefined
           }
         >
-          <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+          <View
+            className={
+              showingLimits ? "w-full gap-4 self-center" : "w-full gap-6 self-center"
+            }
+            style={{ maxWidth: MAX_CONTENT_WIDTH }}
+          >
             {wide ? (
               <View className="flex-row items-center gap-3">
                 {showingLimits ? (
@@ -294,6 +307,7 @@ function UsageScreen(props: {
                 options={viewOptions}
                 selected={view}
                 onSelect={setView}
+                size="compact"
                 role="tab"
               />
             )}
@@ -341,13 +355,13 @@ function UsageScreen(props: {
                   ) : !canReadDiagnostics ? (
                     <View className="gap-2 py-16">
                       {selectedEnvironments.map((environment) => (
-                        <Text
+                        <ErrorText
+                          enabled={!!environment.error}
                           key={environment.environmentId}
                           className="text-center text-base text-foreground-muted"
                         >
-                          {selectedEnvironments.length > 1 ? `${environment.label}: ` : null}
-                          {environment.error}
-                        </Text>
+                          {`${selectedEnvironments.length > 1 ? `${environment.label}: ` : ""}${environment.error ?? ""}`}
+                        </ErrorText>
                       ))}
                     </View>
                   ) : (

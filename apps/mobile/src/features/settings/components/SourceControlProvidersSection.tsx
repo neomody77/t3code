@@ -1,3 +1,4 @@
+import { ErrorText } from "../../../components/ui/ErrorText";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
@@ -134,7 +135,7 @@ function EnvironmentProviders(props: {
   const disabled = props.disabled || !canUpdate;
   if (items.length === 0) {
     return discovery.error ? (
-      <SettingsSection title={props.title} footer={discovery.error}>
+      <SettingsSection title={props.title} footer={discovery.error} footerError>
         <View className="p-4">
           <Button label={gt("Scan again")} tone="secondary" onPress={discovery.refresh} />
         </View>
@@ -290,9 +291,9 @@ export function SourceControlTokenForm(props: {
           : gt("Saved for {hosts}.", { hosts: savedHosts.join(", ") })}
       </Text>
       {failure ? (
-        <Text selectable className="text-xs text-danger-foreground">
+        <ErrorText selectable className="text-xs text-danger-foreground">
           {failure}
-        </Text>
+        </ErrorText>
       ) : null}
       <View className="flex-row flex-wrap justify-end gap-2">
         {target || defaultHost ? (
@@ -444,9 +445,9 @@ export function SourceControlHostFieldsForm(props: {
         </View>
       ))}
       {failure ? (
-        <Text selectable className="text-xs text-danger-foreground">
+        <ErrorText selectable className="text-xs text-danger-foreground">
           {failure}
-        </Text>
+        </ErrorText>
       ) : null}
       <View className="flex-row flex-wrap justify-end gap-2">
         {fields.some((field) => isSet(field.key)) ? (

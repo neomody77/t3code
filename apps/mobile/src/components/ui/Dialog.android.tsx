@@ -21,6 +21,7 @@ import { m } from "../../i18n/messages";
 import { themeColorWithContrast } from "../../lib/mobileTheme";
 import type { Alert, AlertButton } from "react-native";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
+import { presentErrorAlert } from "./errorCopy";
 
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
@@ -81,7 +82,11 @@ function getPresented() {
 }
 
 export function alert(...[title, message, buttons, options]: Parameters<typeof Alert.alert>): void {
-  const actions = buttons?.length ? buttons.slice(0, 3) : [{ text: m(msg("OK")) }];
+  presentAlert(title, message, buttons?.slice(0, 3), options);
+}
+
+function presentAlert(...[title, message, buttons, options]: Parameters<typeof Alert.alert>): void {
+  const actions = buttons?.length ? buttons : [{ text: m(msg("OK")) }];
   const normalized = actions.map((action, index) =>
     index === actions.length - 1 ? { ...action, text: action.text || m(msg("OK")) } : action,
   );
@@ -89,6 +94,14 @@ export function alert(...[title, message, buttons, options]: Parameters<typeof A
     kind: "alert",
     request: { title, message, buttons: normalized, options },
   });
+}
+
+export function threadError(threadId: string | null, title: string, message?: string | null): void {
+  presentErrorAlert(presentAlert, title, message, undefined, undefined, threadId);
+}
+
+export function error(...args: Parameters<typeof Alert.alert>): void {
+  presentErrorAlert(presentAlert, ...args);
 }
 
 export function confirm(request: ConfirmDialogRequest): void {
@@ -271,7 +284,9 @@ function DialogPresentation(props: DialogPresentationProps) {
         ) : null}
         {actions.length > 1 ? (
           <AlertDialog.DismissButton>
-            <FlowRow>{actions.slice(0, -1).map(renderAction)}</FlowRow>
+            <FlowRow horizontalArrangement={{ spacedBy: 8 }} verticalArrangement={{ spacedBy: 8 }}>
+              {actions.slice(0, -1).map(renderAction)}
+            </FlowRow>
           </AlertDialog.DismissButton>
         ) : null}
         {actions.length > 0 ? (

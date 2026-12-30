@@ -30,6 +30,13 @@ function selectEnvironment(config: ServerConfig, isConnected: boolean) {
     machineKind: resolveEnvironmentMachineKind(config),
     capabilities: config.environment.capabilities,
     snoozePresets: config.settings.snoozePresets,
+    folderThreadTags: [
+      ...new Set(
+        (config.settings.folderThreadTags ?? [])
+          .map((tag) => tag.trim())
+          .filter((tag) => tag !== ""),
+      ),
+    ],
   };
 }
 
@@ -63,12 +70,16 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
   const autoSettleOptOutEnvironmentIds = new Set<EnvironmentId>();
   const reorderableEnvironmentIds = new Set<EnvironmentId>();
   const snoozePresetsByEnvironmentId = new Map<EnvironmentId, ListEnvironment["snoozePresets"]>();
+  const folderTagsByEnvironmentId = new Map<EnvironmentId, ReadonlySet<string>>();
   for (const [
     id,
-    { providers, machineKind, capabilities, isConnected, snoozePresets },
+    { providers, machineKind, capabilities, isConnected, snoozePresets, folderThreadTags },
   ] of environments) {
     providersByEnvironmentId.set(id, providers);
     snoozePresetsByEnvironmentId.set(id, snoozePresets);
+    if (folderThreadTags.length > 0) {
+      folderTagsByEnvironmentId.set(id, new Set(folderThreadTags));
+    }
     machineByEnvironmentId.set(id, machineKind);
     loadedEnvironmentIds.add(id);
     if (capabilities.threadAutoSettleOptOut === true) autoSettleOptOutEnvironmentIds.add(id);
@@ -85,6 +96,7 @@ function collectEnvironments(environments: ReadonlyMap<EnvironmentId, ListEnviro
     activeReorderEnvironmentIds: reorderableEnvironmentIds,
     titleRegenerationEnvironmentIds: loadedEnvironmentIds,
     snoozePresetsByEnvironmentId,
+    folderTagsByEnvironmentId,
   };
 }
 
@@ -108,12 +120,20 @@ export function createThreadListEnvironmentsAtom(
       if (prior && JSON.stringify(prior.snoozePresets) === JSON.stringify(selected.snoozePresets)) {
         selected.snoozePresets = prior.snoozePresets;
       }
+      if (
+        prior &&
+        prior.folderThreadTags.length === selected.folderThreadTags.length &&
+        prior.folderThreadTags.every((tag, index) => tag === selected.folderThreadTags[index])
+      ) {
+        selected.folderThreadTags = prior.folderThreadTags;
+      }
       const unchanged =
         prior &&
         prior.providers === selected.providers &&
         prior.machineKind === selected.machineKind &&
         prior.isConnected === selected.isConnected &&
         prior.snoozePresets === selected.snoozePresets &&
+        prior.folderThreadTags === selected.folderThreadTags &&
         capabilityKeys.every(
           (key) => (prior.capabilities[key] === true) === (selected.capabilities[key] === true),
         );

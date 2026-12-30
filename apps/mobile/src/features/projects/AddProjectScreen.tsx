@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -609,7 +610,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
   const isConnected = canCreateProjectInEnvironment(selectedEnvironment?.connectionState);
   const canCloneProject = isConnected && canWriteSourceControl && canCreateProject;
   const discoveryState = useEnvironmentQuery(
-    selectedEnvironment === null || !isConnected
+    !builtinGitEnabled || selectedEnvironment === null || !isConnected
       ? null
       : sourceControlEnvironment.discovery({
           environmentId: selectedEnvironment.environmentId,
@@ -663,7 +664,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
       {selectedEnvironment ? (
         <>
           <ListSection>
-            {selectedEnvironment.newProjectsRoot !== null ? (
+            {builtinGitEnabled && selectedEnvironment.newProjectsRoot !== null ? (
               <ListRow
                 title={gt("New project")}
                 subtitle={gt("Start a new Git repository from a name")}
@@ -701,7 +702,7 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                   type="monochrome"
                 />
               }
-              isFirst={selectedEnvironment.newProjectsRoot === null}
+              isFirst
               disabled={!isConnected || !canCreateProject}
               onPress={() =>
                 navigation.dispatch(
@@ -711,14 +712,15 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                 )
               }
             />
-            {(
-              [
-                "url",
-                ...sortAddProjectProviderSources(
-                  readiness,
-                  selectedEnvironment.offeredSourceControlProviders,
-                ),
-              ] as AddProjectRemoteSource[]
+            {(builtinGitEnabled
+              ? ([
+                  "url",
+                  ...sortAddProjectProviderSources(
+                    readiness,
+                    selectedEnvironment.offeredSourceControlProviders,
+                  ),
+                ] as AddProjectRemoteSource[])
+              : []
             ).map((candidate) => (
               <SourceControlRow
                 key={candidate}
@@ -866,7 +868,7 @@ function useCreateProject(environment: EnvironmentOption | null) {
       !canCreateProjectInEnvironment(environment.connectionState) ||
       !readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope)
     ) {
-      Dialog.alert(
+      Dialog.error(
         m(msg("Project not added")),
         m(
           msg(
@@ -1257,7 +1259,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     }
     const { projectId, workspaceRoot, commitError } = result.value;
     if (commitError !== undefined) {
-      Dialog.alert(m(msg("Created without a first commit")), commitError);
+      Dialog.error(m(msg("Created without a first commit")), commitError);
     }
     if (publishes && publishTarget !== null) {
       void publishRepository({
@@ -1270,7 +1272,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
         },
       }).then((publishResult) => {
         if (AsyncResult.isFailure(publishResult)) {
-          Dialog.alert(
+          Dialog.error(
             m(
               msg("Could not create the {provider} repository", {
                 provider: publishTarget.definition.label,

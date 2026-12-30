@@ -1,4 +1,5 @@
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { NativeErrorText } from "../../components/ui/NativeErrorText.android";
 import {
   BasicAlertDialog,
   Column,
@@ -248,9 +249,12 @@ export function CustomSnoozeSheet(props: Props) {
                 modifiers={[fillMaxWidth(), padding(24, 8, 24, 24)]}
               >
                 {error ? (
-                  <Text style={bodyTypography} color={colors["--color-danger-foreground"]}>
+                  <NativeErrorText
+                    style={bodyTypography}
+                    color={colors["--color-danger-foreground"]}
+                  >
                     {error}
-                  </Text>
+                  </NativeErrorText>
                 ) : null}
                 <Row horizontalArrangement="end" modifiers={[fillMaxWidth()]}>
                   <TextButton

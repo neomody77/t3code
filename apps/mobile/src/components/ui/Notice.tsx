@@ -4,6 +4,7 @@ import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
+import { ErrorText } from "./ErrorText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { GlassSurface } from "./GlassSurface";
 
@@ -15,9 +16,13 @@ export function Notice(props: {
   readonly floating?: boolean;
   readonly onDismiss?: () => void;
   readonly dismissLabel?: string;
+  readonly threadId?: string;
+  readonly copyableError?: boolean;
 }) {
   const gt = useGT();
   const danger = props.tone === "danger";
+  const Message =
+    props.copyableError || danger || props.iconTone === "danger" ? ErrorText : AppText;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces the message to VoiceOver through AccessibilityInfo
   useEffect(() => {
     // Live regions reach TalkBack; VoiceOver needs an explicit announcement.
@@ -39,7 +44,8 @@ export function Notice(props: {
           />
         </View>
       ) : null}
-      <AppText
+      <Message
+        {...(Message === ErrorText && props.threadId ? { threadId: props.threadId } : {})}
         selectable
         textRole="footnote"
         accessibilityLiveRegion="polite"
@@ -50,7 +56,7 @@ export function Notice(props: {
         )}
       >
         {props.message}
-      </AppText>
+      </Message>
       {props.onDismiss ? (
         <Pressable
           accessibilityRole="button"

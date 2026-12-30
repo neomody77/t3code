@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import * as Dialog from "../../components/ui/Dialog";
@@ -792,7 +793,7 @@ function TaskForm({
 
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(title, String(squashAtomCommandFailure(result)));
+      Dialog.error(title, String(squashAtomCommandFailure(result)));
     }
   };
 
@@ -825,7 +826,7 @@ function TaskForm({
       draft.schedule.mode === "webhook" &&
       parseMaxDeliveryAge(draft.schedule.maxDeliveryAgeMinutes) === undefined
     ) {
-      Dialog.alert(
+      Dialog.error(
         gt("Invalid age limit"),
         gt("Enter whole minutes from 1 to {max}, or leave it blank.", {
           max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
@@ -834,7 +835,7 @@ function TaskForm({
       return;
     }
     if (draft.schedule.mode === "once" && !offersOnce) {
-      Dialog.alert(
+      Dialog.error(
         gt("Once is not available here"),
         gt(
           "This environment runs an older {product}. Update it to schedule a one-time task, or pick another schedule.",
@@ -845,11 +846,11 @@ function TaskForm({
     }
     const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters, m);
     if (draft.schedule.mode === "webhook" && "error" in parsedFilters) {
-      Dialog.alert(gt("Invalid filter"), parsedFilters.error);
+      Dialog.error(gt("Invalid filter"), parsedFilters.error);
       return;
     }
     if (draft.schedule.mode === "webhook" && schedule === null) {
-      Dialog.alert(
+      Dialog.error(
         gt("Invalid webhook settings"),
         gt(
           "Each dedupe key must contain a valid request placeholder. The coalesce window must be whole seconds from 10 to 3600, or blank.",
@@ -865,14 +866,14 @@ function TaskForm({
       !schedule ||
       (draft.workspace === "existing_worktree" && !draft.checkoutPath.trim())
     ) {
-      Dialog.alert(
+      Dialog.error(
         gt("Incomplete task"),
         gt("Add a name, prompt, project, model, valid schedule, and checkout path if needed."),
       );
       return;
     }
     if (!projects.some((project) => project.id === draft.projectId)) {
-      Dialog.alert(gt("Project unavailable"), gt("Choose a project in this environment."));
+      Dialog.error(gt("Project unavailable"), gt("Choose a project in this environment."));
       return;
     }
     const input: ScheduledTaskUpsertInput = {
@@ -923,15 +924,15 @@ function TaskForm({
         importantForAccessibility={saving ? "no-hide-descendants" : "auto"}
       >
         {taskMissing ? (
-          <Text className="px-1 text-base text-danger-foreground">
-            <T>This task no longer exists.</T>
-          </Text>
+          <ErrorText className="px-1 text-base text-danger-foreground">
+            {gt("This task no longer exists.")}
+          </ErrorText>
         ) : null}
 
         {environmentUnavailable ? (
-          <Text className="px-1 text-base text-danger-foreground">
-            <T>This environment is disconnected. Reconnect before saving.</T>
-          </Text>
+          <ErrorText className="px-1 text-base text-danger-foreground">
+            {gt("This environment is disconnected. Reconnect before saving.")}
+          </ErrorText>
         ) : null}
         <SettingsSection>
           <SelectRow
@@ -1440,9 +1441,9 @@ function TaskForm({
                 }
               />
               {!(parseIntervalMinutes(draft.schedule.intervalMinutes) >= 1) ? (
-                <Text className="px-4 pb-3 text-sm text-danger-foreground">
-                  <T>Intervals must be at least 1 minute. Update this interval before saving.</T>
-                </Text>
+                <ErrorText className="px-4 pb-3 text-sm text-danger-foreground">
+                  {gt("Intervals must be at least 1 minute. Update this interval before saving.")}
+                </ErrorText>
               ) : draft.task?.schedule.type === "interval" &&
                 draft.task.schedule.everyMs < 60_000 ? (
                 <Text className="px-4 pb-3 text-sm text-foreground-muted">
@@ -1567,7 +1568,7 @@ function WebhookScheduleDetails({
                     void rotate({ environmentId, input: { id: task.id } }).then((result) => {
                       setRotating(false);
                       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                        Dialog.alert(
+                        Dialog.error(
                           gt("Could not rotate URL"),
                           String(squashAtomCommandFailure(result)),
                         );
@@ -1629,7 +1630,7 @@ function EnvironmentTasks({
   const selectDetail = useSelectWorkspaceDetail();
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(title, String(squashAtomCommandFailure(result)));
+      Dialog.error(title, String(squashAtomCommandFailure(result)));
     }
   };
 
@@ -1665,7 +1666,7 @@ function EnvironmentTasks({
       }
     >
       {tasks.error ? (
-        <Text className="p-4 text-base text-danger-foreground">{tasks.error}</Text>
+        <ErrorText className="p-4 text-base text-danger-foreground">{tasks.error}</ErrorText>
       ) : !tasks.data ? (
         <Text className="p-4 text-base text-foreground-muted">
           <T>Loading tasks…</T>
@@ -1713,11 +1714,9 @@ function EnvironmentTasks({
                 </Text>
               ) : null}
               {task.lastRunError ? (
-                <Text className="text-sm text-danger-foreground" numberOfLines={2}>
-                  <T>
-                    Last run failed: <Var>{task.lastRunError}</Var>
-                  </T>
-                </Text>
+                <ErrorText className="text-sm text-danger-foreground" numberOfLines={2}>
+                  {gt("Last run failed: {error}", { error: task.lastRunError })}
+                </ErrorText>
               ) : null}
             </Pressable>
             <Menu

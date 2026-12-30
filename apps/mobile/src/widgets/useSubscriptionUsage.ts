@@ -42,7 +42,7 @@ export function installSubscriptionUsageRefresh(): () => void {
     runAtomCommand(
       appAtomRegistry,
       serverEnvironment.refreshProviders,
-      { environmentId, input: {} },
+      { environmentId, input: { refreshUsageLimits: true } },
       { label: serverEnvironment.refreshProviders.label, reportFailure: false },
     ),
   );

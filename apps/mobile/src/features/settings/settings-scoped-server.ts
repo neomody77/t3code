@@ -3,6 +3,7 @@ import {
   isNullableProjectSettingsOverride,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type EnvironmentId,
+  type ModelSelection,
   type ProjectId,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
@@ -116,6 +117,36 @@ export function uniformMobileSetting<K extends keyof ServerSettings>(
   if (!reference) return null;
   const value = reference.settings[key];
   return targets.every((target) => target.settings[key] === value) ? value : null;
+}
+
+function sameModelSelection(a: ModelSelection | null, b: ModelSelection | null): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  if (a.instanceId !== b.instanceId || a.model !== b.model) return false;
+  const aOpts = a.options ?? [];
+  const bOpts = b.options ?? [];
+  if (aOpts.length !== bOpts.length) return false;
+  const aKey = [...aOpts]
+    .map((o) => `${o.id}=${JSON.stringify(o.value)}`)
+    .sort()
+    .join("&");
+  const bKey = [...bOpts]
+    .map((o) => `${o.id}=${JSON.stringify(o.value)}`)
+    .sort()
+    .join("&");
+  return aKey === bKey;
+}
+
+export function uniformDefaultModelSelection(
+  targets: readonly Pick<ScopedMobileSettingsTarget, "settings">[],
+): { readonly mixed: boolean; readonly value: ModelSelection | null } {
+  const reference = targets[0];
+  if (!reference) return { mixed: false, value: null };
+  const value = reference.settings.defaultModelSelection;
+  const mixed = targets.some(
+    (target) => !sameModelSelection(target.settings.defaultModelSelection, value),
+  );
+  return { mixed, value: mixed ? null : value };
 }
 
 export function planMobileScopedSettingsClear(

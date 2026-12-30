@@ -36,6 +36,7 @@ import {
   serializeComposerFileLink,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
+import { serializeWikiLink } from "@t3tools/shared/wikiLinks";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -69,6 +70,7 @@ import type { ModelOption } from "../../lib/modelOptions";
 import { m, type MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
 import { matchesSlashSkillQuery } from "./composerSlashSkillSearch";
+import { useComposerWikiSearch } from "./useComposerWikiSearch";
 
 const idleWorkspaceSnapshotRefreshAtom: Atom.Atom<unknown> = Atom.make<void>(undefined).pipe(
   Atom.withLabel("mobile:provider-workspace-snapshot-refresh:idle"),
@@ -244,6 +246,8 @@ export function resolveComposerCommandSelection(input: {
     replacement = `/${item.command.name} `;
   } else if (item.type === "model") {
     replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+  } else if (item.type === "wiki") {
+    replacement = `${serializeWikiLink({ space: item.space, path: item.path, title: item.title })} `;
   }
   return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
 }
@@ -354,6 +358,10 @@ export function useComposerCommandMenu({
   const pathSearch = useComposerPathSearch({
     environmentId,
     cwd: trigger?.kind === "path" ? projectCwd : null,
+    query: trigger?.kind === "path" ? trigger.query : null,
+  });
+  const wikiSearch = useComposerWikiSearch({
+    environmentId,
     query: trigger?.kind === "path" ? trigger.query : null,
   });
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -541,22 +549,35 @@ export function useComposerCommandMenu({
         modelOptions && modelProviders
           ? buildComposerModelItems(modelOptions, trigger.query, modelProviders)
           : [];
-      return [
-        ...threadItems,
-        ...environmentItems,
-        ...modelItems,
-        ...pathSearch.entries.map((entry) => {
-          const parts = entry.path.normalize("NFC").split("/");
-          return {
-            id: `path:${entry.path}`,
-            type: "path" as const,
-            path: entry.path,
-            kind: entry.kind,
-            label: parts[parts.length - 1] ?? entry.path,
-            description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
-          };
-        }),
-      ];
+      const trimmedPathQuery = trigger.query.trim();
+      const wikiLimit = trimmedPathQuery === "" ? 4 : 8;
+      const wikiItems: ComposerCommandItem[] = wikiSearch.entries
+        .slice(0, wikiLimit)
+        .map((entry) => ({
+          id: `wiki:${entry.space}:${entry.path}`,
+          type: "wiki" as const,
+          space: entry.space,
+          spaceLabel: entry.spaceLabel,
+          path: entry.path,
+          title: entry.title,
+          label: entry.title,
+          description: `${entry.spaceLabel} · ${entry.path}`,
+        }));
+      const wikiFirst = /^wiki(?:$|\s|:|\/)/i.test(trimmedPathQuery);
+      const pathItems = pathSearch.entries.map((entry) => {
+        const parts = entry.path.normalize("NFC").split("/");
+        return {
+          id: `path:${entry.path}`,
+          type: "path" as const,
+          path: entry.path,
+          kind: entry.kind,
+          label: parts[parts.length - 1] ?? entry.path,
+          description: parts.length > 1 ? parts.slice(0, -1).join("/") : "",
+        };
+      });
+      return wikiFirst
+        ? [...wikiItems, ...threadItems, ...environmentItems, ...modelItems, ...pathItems]
+        : [...threadItems, ...environmentItems, ...modelItems, ...wikiItems, ...pathItems];
     }
 
     return [];
@@ -570,7 +591,7 @@ export function useComposerCommandMenu({
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
       if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
-        Dialog.alert(
+        Dialog.error(
           gt("Too many context items"),
           gt("Remove some context from the draft and try again."),
         );
@@ -605,7 +626,7 @@ export function useComposerCommandMenu({
       const existing = getComposerDraftSnapshot(ownerKey).context?.records ?? [];
       const alreadyAttached = existing.some((entry) => entry.contextId === record.contextId);
       if (!alreadyAttached && existing.length >= COMPOSER_CONTEXT_MAX_RECORDS) {
-        Dialog.alert(
+        Dialog.error(
           gt("Too many context items"),
           gt("Remove some context from the draft and try again."),
         );
@@ -640,7 +661,7 @@ export function useComposerCommandMenu({
         (getComposerDraftSnapshot(ownerKey).context?.records.length ?? 0) >=
         COMPOSER_CONTEXT_MAX_RECORDS
       ) {
-        Dialog.alert(
+        Dialog.error(
           gt("Too many context items"),
           gt("Remove some context from the draft and try again."),
         );
@@ -697,7 +718,9 @@ export function useComposerCommandMenu({
     items,
     skills,
     isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
+      trigger?.kind === "pull-request"
+        ? pullRequestSearch.isPending
+        : pathSearch.isPending || wikiSearch.isLoading,
     error:
       trigger?.kind === "pull-request"
         ? pullRequestProjectId === null || pullRequestRepository === null

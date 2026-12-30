@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   StackActions,
   useIsFocused,
@@ -108,12 +109,14 @@ function ActivityRow(props: {
       onPress={() => setOpen(!open)}
       className="active:opacity-70"
     >
-      <Text
+      <ErrorText
+        threadId={row.sourceThreadId}
+        enabled={activity.status === "failure"}
         numberOfLines={open ? undefined : 1}
         className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
       >
         {activity.summary}
-      </Text>
+      </ErrorText>
       {body ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
           <Text selectable className="font-mono text-xs text-foreground-muted">
@@ -123,9 +126,14 @@ function ActivityRow(props: {
       ) : null}
       {output ? (
         <View className="mt-1 rounded-lg bg-subtle p-2">
-          <Text selectable className="font-mono text-xs text-foreground-muted">
+          <ErrorText
+            threadId={row.sourceThreadId}
+            enabled={!!fetched.error}
+            selectable
+            className="font-mono text-xs text-foreground-muted"
+          >
             {output}
-          </Text>
+          </ErrorText>
         </View>
       ) : null}
       {open && fetched.error ? (
@@ -178,6 +186,7 @@ function LinkedThreadEntry(props: {
 }
 
 function FailureCard(props: {
+  readonly threadId: string;
   readonly failure: LinkedThreadFailure;
   readonly stale: boolean;
   readonly onRetry: () => void;
@@ -188,11 +197,15 @@ function FailureCard(props: {
       accessibilityLiveRegion="polite"
       className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
     >
-      <Text className="font-t3-medium text-sm text-danger-foreground">{props.failure.title}</Text>
-      <Text className="text-sm text-danger-foreground">
-        {props.failure.detail}
-        {props.stale ? ` ${gt("Showing what was read before.")}` : ""}
-      </Text>
+      <ErrorText
+        threadId={props.threadId}
+        className="font-t3-medium text-sm text-danger-foreground"
+      >
+        {props.failure.title}
+      </ErrorText>
+      <ErrorText threadId={props.threadId} className="text-sm text-danger-foreground">
+        {`${props.failure.detail}${props.stale ? ` ${gt("Showing what was read before.")}` : ""}`}
+      </ErrorText>
       {props.failure.retryable ? (
         <View className="mt-2 self-start">
           <Button size="compact" tone="secondary" label={gt("Try again")} onPress={props.onRetry} />
@@ -354,7 +367,12 @@ export function LinkedThreadView(props: {
                 </Text>
               </View>
             ) : (
-              <FailureCard failure={failure} stale={false} onRetry={retry} />
+              <FailureCard
+                threadId={target.threadId}
+                failure={failure}
+                stale={false}
+                onRetry={retry}
+              />
             )
           ) : (
             <>
@@ -369,13 +387,14 @@ export function LinkedThreadView(props: {
                     onPress={view.loadEarlier}
                   />
                   {showHistoryError ? (
-                    <Text
+                    <ErrorText
+                      threadId={target.threadId}
                       accessibilityLiveRegion="polite"
                       accessibilityRole="alert"
                       className="w-full text-center text-xs text-danger-foreground"
                     >
                       {gt("Could not load earlier turns. Try again.")}
-                    </Text>
+                    </ErrorText>
                   ) : null}
                 </View>
               ) : null}
@@ -387,7 +406,9 @@ export function LinkedThreadView(props: {
               {feed.map((entry) => (
                 <LinkedThreadEntry key={entry.id} entry={entry} target={target} />
               ))}
-              {failure === null ? null : <FailureCard failure={failure} stale onRetry={retry} />}
+              {failure === null ? null : (
+                <FailureCard threadId={target.threadId} failure={failure} stale onRetry={retry} />
+              )}
             </>
           )}
         </ScrollView>
@@ -420,17 +441,16 @@ export function LinkedThreadView(props: {
                   accessibilityLiveRegion="polite"
                   className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
                 >
-                  <Text className="font-t3-medium text-sm text-danger-foreground">
+                  <ErrorText className="font-t3-medium text-sm text-danger-foreground">
                     {gt("{label} is not reachable from this device", {
                       label: connectState.label,
                     })}
-                  </Text>
-                  <Text className="text-sm text-danger-foreground">
-                    <T>
-                      Join a network it is on, such as its Tailscale network, and try again. You can
-                      keep reading here.
-                    </T>
-                  </Text>
+                  </ErrorText>
+                  <ErrorText className="text-sm text-danger-foreground">
+                    {gt(
+                      "Join a network it is on, such as its Tailscale network, and try again. You can keep reading here.",
+                    )}
+                  </ErrorText>
                 </View>
               ) : null
             }

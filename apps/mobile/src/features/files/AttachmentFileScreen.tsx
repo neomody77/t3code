@@ -93,7 +93,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
     const message = pendingNativeError.current;
     pendingNativeError.current = null;
     if (nativeViewer === null) {
-      if (message) Dialog.alert(m(msg("Could not open document")), message);
+      if (message) Dialog.error(m(msg("Could not open document")), message);
       return;
     }
     if (message) {

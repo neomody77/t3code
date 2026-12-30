@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -26,10 +27,13 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useEnvironments } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
+import { providerSettingsTargets } from "./provider-settings-targets";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import { useReconnectPresentation, useReconnectValue } from "../../state/reconnect-presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
@@ -37,19 +41,22 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { useAntigravityConnect } from "./use-antigravity-connect";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
+  const { selectedIds } = useSettingsEnvironmentFilter();
+  const { environments } = useEnvironments();
+  const selectedTargets = providerSettingsTargets(environments, selectedIds);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
     <SettingsScreen title={gt("Providers")} menus={[environmentMenu]}>
       <ScreenScrollView
         className="flex-1"
+        keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
@@ -60,26 +67,11 @@ export function SettingsProviderAccountsRouteScreen() {
           </Text>
         ) : (
           selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">
-                    <T>Limited permissions</T>
-                  </Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {gt(
-                      "This session can view {environment}''s providers but can't change their settings.",
-                      { environment: environment.label },
-                    )}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
-              )}
-            </SettingsSection>
+            <ProviderSection
+              key={environment.environmentId}
+              environment={environment}
+              providers={managedProviders(environment, providersByEnvironment)}
+            />
           ))
         )}
       </ScreenScrollView>
@@ -87,11 +79,72 @@ export function SettingsProviderAccountsRouteScreen() {
   );
 }
 
-function EnvironmentProviders({
+function ProviderSection({
   environment,
   providers,
 }: {
   readonly environment: SettingsTarget;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const gt = useGT();
+  const id = environment.environmentId;
+  const granted = useEnvironmentScope(id, AuthProvidersManageScope);
+  const denied = useEnvironmentScopeDenied(id, AuthProvidersManageScope);
+  const { visible, paused, showNotice } = useReconnectPresentation(
+    id,
+    environment.connection.phase === "connected" && granted,
+    denied,
+  );
+  const notice = environment.connection.phase === "offline" ? gt("Offline") : gt("Reconnecting…");
+  return (
+    <SettingsSection
+      title={environment.label}
+      trailing={
+        showNotice && visible ? (
+          <Text
+            textRole="footnote"
+            accessibilityLiveRegion="polite"
+            className="text-foreground-muted"
+          >
+            {notice}
+          </Text>
+        ) : null
+      }
+    >
+      {denied ? (
+        <View className="gap-1 p-4">
+          <Text className="text-base text-foreground">
+            <T>Limited permissions</T>
+          </Text>
+          <Text className="text-sm text-foreground-muted">
+            {gt(
+              "This session can view {environment}''s providers but can't change their settings.",
+              { environment: environment.label },
+            )}
+          </Text>
+        </View>
+      ) : visible ? (
+        <View
+          pointerEvents={paused ? "none" : "auto"}
+          accessibilityElementsHidden={paused}
+          importantForAccessibility={paused ? "no-hide-descendants" : "auto"}
+        >
+          <EnvironmentProviders environment={environment} providers={providers} paused={paused} />
+        </View>
+      ) : (
+        <Text className="p-4 text-foreground-muted">{notice}</Text>
+      )}
+    </SettingsSection>
+  );
+}
+
+function EnvironmentProviders({
+  environment,
+  providers,
+  paused,
+}: {
+  readonly environment: SettingsTarget;
+  readonly paused: boolean;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
   const accounts = providers.filter(canManageProvider);
@@ -110,6 +163,7 @@ function EnvironmentProviders({
           key={provider.instanceId}
           environment={environment}
           provider={provider}
+          paused={paused}
           divider={index > 0}
         />
       ))}
@@ -146,16 +200,21 @@ function ProviderAccount({
   environment,
   provider,
   divider,
+  paused,
 }: {
   readonly environment: SettingsTarget;
   readonly provider: ServerProvider;
   readonly divider: boolean;
+  readonly paused: boolean;
 }) {
   const gt = useGT();
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
-  const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
+  const live = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
+  const restoring = paused || (live.data === null && live.error === null);
+  const data = useReconnectValue(JSON.stringify([environmentId, instanceId]), live.data, restoring);
+  const auth = { ...live, data, error: paused ? null : live.error };
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
@@ -172,13 +231,29 @@ function ProviderAccount({
   const pendingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
-  const state = auth.data;
+  const antigravity = provider.driver === "antigravity";
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);
+  const connect = useAntigravityConnect(
+    antigravity ? auth.data : null,
+    () => refreshProviders({ environmentId, input: { instanceId, fresh: true } }),
+    auth.refresh,
+  );
+  const state = antigravity ? connect.state : auth.data;
   const interaction = state?.interaction;
+  const credentials =
+    connect.pendingInteraction ?? (interaction?.type === "credentials" ? interaction : null);
+  const connectError =
+    connect.stage === "timeout"
+      ? gt("The host didn't answer. Try again in a moment.")
+      : connect.stage === "rejected"
+        ? gt("The sign-in couldn't continue. Try again.")
+        : null;
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
-  const values = draft.id === draftId ? draft.values : {};
+  const values = !connect.connecting && draft.id === draftId ? draft.values : {};
   const active =
     state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
   const signedIn =
+    connect.succeeded ||
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
   const isDiscovering =
@@ -196,15 +271,23 @@ function ProviderAccount({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl;
-  const disabled = pending || auth.error !== null || isDiscovering;
+  const disabled =
+    restoring || pending || auth.error !== null || isDiscovering || connect.connecting;
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
-    if (pendingRef.current) return false;
+    if (restoring || pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
     setError(null);
-    const result = await command();
-    pendingRef.current = false;
-    setPending(false);
+    let result;
+    try {
+      result = await command();
+    } catch {
+      setError(gt("The sign-in couldn't continue. Try again."));
+      return false;
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
@@ -235,7 +318,7 @@ function ProviderAccount({
         secureTextEntry={secret}
         autoCapitalize="none"
         autoCorrect={false}
-        editable={!disabled}
+        editable={!disabled || (restoring && !pending && !connect.connecting)}
         maxLength={secret && interaction?.type === "terminal" ? 4_095 : 16_384}
         value={values[name] ?? ""}
         onChangeText={(value) => setDraft({ id: draftId, values: { ...values, [name]: value } })}
@@ -257,9 +340,6 @@ function ProviderAccount({
     !active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate);
   const showCallback =
     Boolean(url) && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction);
-  const usesCredentials =
-    provider.driver === "antigravity" &&
-    (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
@@ -273,9 +353,7 @@ function ProviderAccount({
               ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
               : !provider.installed
                 ? gt("Not installed")
-                : usesCredentials
-                  ? gt("Connect to load models")
-                  : gt("Not signed in");
+                : gt("Not signed in");
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -319,6 +397,7 @@ function ProviderAccount({
     );
   }
   function onMenuAction(id: string) {
+    if (restoring) return;
     if (id === "signOut") signOut();
     // iOS keeps a disabled submenu's children selectable, so sign-in guards here too.
     else if (signInDisabled) return;
@@ -380,9 +459,16 @@ function ProviderAccount({
       variant="pill"
       label={gt("Cancel")}
       accessibilityLabel={gt("Cancel {provider} sign-in", { provider: name })}
-      disabled={disabled}
+      disabled={restoring || (disabled && !connect.stage)}
       onPress={() => {
-        void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
+        void run(async () => {
+          const result = await cancel({
+            environmentId,
+            input: { instanceId, flowId: state.flowId! },
+          });
+          if (antigravity && result._tag === "Success") connect.cancelled(result.value);
+          return result;
+        });
       }}
     />
   ) : signedIn && !active && accountActions.length > 0 ? (
@@ -417,12 +503,8 @@ function ProviderAccount({
   ) : canSignIn && !signedIn ? (
     <ControlPill
       variant="primary"
-      label={usesCredentials ? gt("Connect") : gt("Sign in")}
-      accessibilityLabel={
-        usesCredentials
-          ? gt("Connect to {provider}", { provider: name })
-          : gt("Sign in to {provider}", { provider: name })
-      }
+      label={gt("Sign in")}
+      accessibilityLabel={gt("Sign in to {provider}", { provider: name })}
       disabled={signInDisabled}
       onPress={() => startSignIn()}
     />
@@ -439,7 +521,9 @@ function ProviderAccount({
         <ProviderAccountSummary key={email} name={name} status={status} email={email} />
         {trailing}
       </View>
-      {interaction?.type === "deviceCode" ||
+      {connect.connecting ||
+      connectError ||
+      interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
       showCallback ||
@@ -473,16 +557,47 @@ function ProviderAccount({
               />
             </>
           ) : null}
-          {interaction?.type === "credentials" ? (
+          {connect.connecting || credentials ? (
             <>
-              {interaction.fields.map((entry) => (
-                <View key={entry.name}>{field(entry.name, entry.label, entry.secret)}</View>
+              {credentials?.fields.map((entry) => (
+                <View key={`${draftId}:${entry.name}:${connect.connecting}`}>
+                  {field(entry.name, entry.label, entry.secret)}
+                </View>
               ))}
               <SettingsActionRow
                 icon="person.crop.circle"
-                label={gt("Connect")}
-                disabled={disabled}
+                label={connect.connecting ? gt("Connecting...") : gt("Connect")}
+                loading={connect.connecting}
+                disabled={
+                  disabled ||
+                  (antigravity &&
+                    (!auth.data?.flowId ||
+                      auth.data.phase !== "waiting" ||
+                      !credentials?.fields.every((entry) => values[entry.name]?.trim())))
+                }
                 onPress={() => {
+                  if (antigravity) {
+                    if (disabled || !state?.flowId || !credentials) return;
+                    const flowId = state.flowId;
+                    connect.submit(async (signal) => {
+                      setError(null);
+                      setDraft({ id: "", values: {} });
+                      const result = await respond(
+                        {
+                          environmentId,
+                          input: {
+                            instanceId,
+                            flowId,
+                            interactionId: credentials.id,
+                            response: { type: "credentials", values },
+                          },
+                        },
+                        { signal },
+                      );
+                      return result._tag === "Success" ? result.value : null;
+                    });
+                    return;
+                  }
                   void send({ type: "credentials", values }).then((sent) => {
                     if (sent) setDraft({ id: "", values: {} });
                   });
@@ -511,10 +626,17 @@ function ProviderAccount({
               />
             </>
           ) : null}
-          {error || auth.error ? (
-            <Text accessibilityRole="alert" className="text-danger-foreground">
-              {error ?? auth.error}
-            </Text>
+          {error || connectError || auth.error ? (
+            <ErrorText accessibilityRole="alert" className="text-danger-foreground">
+              {error ?? connectError ?? auth.error}
+            </ErrorText>
+          ) : null}
+          {antigravity && !connect.connecting && (auth.error || connect.stage === "timeout") ? (
+            <SettingsActionRow
+              icon="arrow.clockwise"
+              label={gt("Try again")}
+              onPress={connect.recheck}
+            />
           ) : null}
         </View>
       ) : null}

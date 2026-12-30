@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -150,13 +151,13 @@ export function McpSignInSheet(props: {
           />
         ) : null}
         {error !== null ? (
-          <Text
+          <ErrorText
             accessibilityRole="alert"
             accessibilityLiveRegion="polite"
             className="font-sans text-sm text-danger-foreground"
           >
             {error}
-          </Text>
+          </ErrorText>
         ) : null}
         {url !== null ? (
           <Button

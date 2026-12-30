@@ -6,18 +6,56 @@ import {
   findStackRoute,
   restoreDraftLinkState,
   shouldHandleAppLink,
+  pairingAppLinkPath,
   updateLinkedRoute,
 } from "./appLinking";
 
-describe("shouldHandleAppLink", () => {
-  it.each(["t3code://", "t3code:///", "t3code-dev://", "t3code-preview://"])(
-    "ignores scheme-only URL %s",
-    (url) => {
-      expect(shouldHandleAppLink(url, true)).toBe(false);
+describe("pairingAppLinkPath", () => {
+  it.each(["pair", "/pair/"])("maps %s to Add Environment with only the nested URL", (route) => {
+    const pairingUrl = "https://example.test/pair?host=https%3A%2F%2Flocal.test#token=a%2Bb%26c";
+    const query = new URLSearchParams({
+      pairingUrl,
+      autoConnect: "1",
+      routeFor: "saved",
+      linked: "saved",
+    });
+    const mapped = new URL(pairingAppLinkPath(`${route}?${query}`), "https://local.invalid/");
+    expect(mapped.pathname).toBe("/settings/environment-new");
+    expect([...mapped.searchParams]).toEqual([["pairingUrl", pairingUrl]]);
+  });
+
+  it("prefills the environment form without consuming pairing or forwarding navigation flags", () => {
+    const path =
+      "tailcat?v=1&address=tcAbC%2BXyZ&port=3773&environmentId=env-1&pairingCode=one-time&autoConnect=1&routeFor=other";
+    const mapped = new URL(pairingAppLinkPath(path), "https://local.invalid/");
+    expect(mapped.pathname).toBe("/settings/environment-new");
+    expect(mapped.searchParams.get("pairingUrl")).toBe(`t3lite://${path}`);
+    expect([...mapped.searchParams.keys()]).toEqual(["pairingUrl"]);
+    const pairing = new URL(mapped.searchParams.get("pairingUrl")!);
+    expect(pairing.searchParams.get("address")).toBe("tcAbC+XyZ");
+  });
+
+  it.each(["threads/env-1/thread-1", "settings/environment-new?pairingUrl=x", "tailcat-other?v=1"])(
+    "preserves unrelated route %s",
+    (path) => {
+      expect(pairingAppLinkPath(path)).toBe(path);
     },
   );
+});
+
+describe("shouldHandleAppLink", () => {
+  it.each(
+    ["t3code", "t3code-dev", "t3code-preview", "t3lite", "t3lite-dev", "t3lite-preview"].flatMap(
+      (scheme) => [`${scheme}://`, `${scheme}:///`],
+    ),
+  )("ignores scheme-only URL %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(false);
+  });
 
   it.each([
+    "t3lite://threads/env-1/thread-1",
+    "t3lite://pair?pairingUrl=x",
+    "t3lite-dev://settings/usage?tab=limits",
     "t3code://threads/env-1/thread-1",
     "t3code://pair?pairingUrl=x",
     "t3code-dev://settings/usage?tab=limits",
@@ -26,16 +64,23 @@ describe("shouldHandleAppLink", () => {
     expect(shouldHandleAppLink(url, true)).toBe(true);
   });
 
-  it.each(["t3code://expo-development-client/?url=x", "t3code://expo-sharing/anything"])(
-    "ignores lifecycle URL %s",
-    (url) => {
-      expect(shouldHandleAppLink(url, true)).toBe(false);
-    },
-  );
+  it.each(
+    ["t3code", "t3code-dev", "t3code-preview", "t3lite", "t3lite-dev", "t3lite-preview"].flatMap(
+      (scheme) => [
+        `${scheme}://expo-development-client/?url=x`,
+        `${scheme}://expo-sharing/anything`,
+      ],
+    ),
+  )("ignores lifecycle URL %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(false);
+  });
 });
 
 describe("cloud-only deep links", () => {
   it.each([
+    "t3lite://connect-onboarding",
+    "t3lite-dev://settings/auth",
+    "t3lite-preview://settings/waitlist",
     "t3code://connect-onboarding",
     "t3code-dev://connect-onboarding/?source=x",
     "t3code://settings/waitlist",

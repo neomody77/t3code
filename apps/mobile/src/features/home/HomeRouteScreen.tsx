@@ -7,9 +7,13 @@ import { useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { summarizeThreadLabels, threadTagSearchQuery } from "@t3tools/client-runtime/thread-tags";
 
+import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { openThreadLabelFilters } from "../../state/thread-labels";
 import { useProjects } from "../../state/entities";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useLaunchingThreads, usePendingNewTasks } from "../../state/use-pending-new-tasks";
@@ -103,6 +107,9 @@ export function HomeRouteScreen() {
     setThreadAutoSettle,
     moveThread,
     renameThread,
+    editThreadLabels,
+    toggleThreadLabel,
+    exportThread,
     regenerateThreadTitle,
     unsettleThread,
   } = useThreadListActions();
@@ -150,6 +157,28 @@ export function HomeRouteScreen() {
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
 
+  const { folderTagsByEnvironmentId } = useAtomValue(threadListEnvironmentsAtom);
+  const labelSummaries = useMemo(
+    () =>
+      summarizeThreadLabels({
+        threads: threads
+          .filter(
+            (thread) =>
+              thread.archivedAt === null &&
+              (selectedEnvironmentId === null || thread.environmentId === selectedEnvironmentId),
+          )
+          .map((thread) => ({
+            environmentId: thread.environmentId,
+            tags: thread.source.tags ?? [],
+          })),
+        folderTagsByEnvironment: folderTagsByEnvironmentId,
+      }),
+    [folderTagsByEnvironmentId, selectedEnvironmentId, threads],
+  );
+  const activeFilterTag = searchQuery.trim().startsWith("-#")
+    ? null
+    : threadTagSearchQuery(searchQuery);
+
   if (layout.usesSplitView && !nativePrimaryColumn) {
     return (
       <WorkspaceListEmptyDetail
@@ -164,7 +193,7 @@ export function HomeRouteScreen() {
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
       <>
         <WorkspaceListHeader
-          accessibilityLabel={gt("T3 Code, Threads")}
+          accessibilityLabel={gt("t3lite, Threads")}
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           search={{
             value: searchQuery,
@@ -173,7 +202,10 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt("Search threads"),
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized:
+              selectedEnvironmentId !== null ||
+              selectedProjectKey !== null ||
+              activeFilterTag !== null,
             items: buildHomeListFilterMenuItems(
               {
                 environments,
@@ -182,6 +214,10 @@ export function HomeRouteScreen() {
                 selectedProjectKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
+                onEditLabelFilters: openThreadLabelFilters,
+                labels: labelSummaries,
+                activeTag: activeFilterTag,
+                onSelectTag: (tag) => setSearchQuery(tag ? `#${tag}` : ""),
               },
               m,
             ),
@@ -203,6 +239,9 @@ export function HomeRouteScreen() {
           onSetThreadAutoSettle={setThreadAutoSettle}
           onMoveThread={moveThread}
           onRenameThread={renameThread}
+          onEditThreadLabels={editThreadLabels}
+          onToggleThreadLabel={toggleThreadLabel}
+          onExportThread={exportThread}
           onRegenerateThreadTitle={regenerateThreadTitle}
           onEnvironmentChange={setSelectedEnvironmentId}
           onProjectChange={setSelectedProjectKey}

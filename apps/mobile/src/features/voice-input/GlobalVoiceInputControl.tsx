@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
@@ -15,7 +16,6 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { FullWindowOverlay } from "react-native-screens";
 
-import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
@@ -182,7 +182,8 @@ function EdgeDictationPill(props: {
               className="min-w-0 flex-1 justify-center self-stretch active:opacity-70"
               onPress={() => setExpanded(false)}
             >
-              <Text
+              <ErrorText
+                enabled={isError}
                 className={cn(
                   "text-xs",
                   isError ? "text-danger-foreground" : "font-t3-medium text-foreground",
@@ -190,7 +191,7 @@ function EdgeDictationPill(props: {
                 numberOfLines={1}
               >
                 {isError ? presentation.statusLabel : label}
-              </Text>
+              </ErrorText>
             </Pressable>
             {phase === "recording" ? (
               <>

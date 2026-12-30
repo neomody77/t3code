@@ -72,7 +72,9 @@ export function toggleNavigationTabVisibility(
 
 export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
   const excluded = resolveHiddenNavigationTabs(hidden);
-  return resolveNavigationTabOrder(saved).filter((tab) => !excluded.includes(tab));
+  return resolveNavigationTabOrder(saved).filter(
+    (tab) => (tab === "threads" || tab === "usage") && !excluded.includes(tab),
+  );
 }
 
 export function visibleNavigationTabs(

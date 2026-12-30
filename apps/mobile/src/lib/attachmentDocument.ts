@@ -172,7 +172,7 @@ export function useAttachmentDocument(input: {
     setSharing(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.error(
         m(msg("Could not share file")),
         errorDisplayMessage(cause, m) ?? m(msg("Please try again.")),
       );

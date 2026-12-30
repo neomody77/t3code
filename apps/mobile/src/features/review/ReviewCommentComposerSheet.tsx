@@ -126,7 +126,7 @@ export function ReviewCommentComposerSheet(props: ReviewCommentComposerSheetProp
       if (result === null) return;
       appendImages(result.attachments);
       if (result.error && isMountedRef.current) {
-        Dialog.alert(gt("Could not paste image"), result.error);
+        Dialog.error(gt("Could not paste image"), result.error);
       }
     })();
   });

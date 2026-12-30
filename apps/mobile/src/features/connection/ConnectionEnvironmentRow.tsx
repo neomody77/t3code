@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -8,6 +9,7 @@ import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -73,6 +75,10 @@ export function ConnectionEnvironmentRow(props: {
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
+  const isTailcat =
+    presentation !== null &&
+    Option.getOrNull(presentation.entry.profile)?._tag === "TailcatConnectionProfile";
+  const canEditUrl = !props.environment.isRelayManaged && !isTailcat;
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(
     props.environment.environmentId,
@@ -99,7 +105,7 @@ export function ConnectionEnvironmentRow(props: {
       return;
     }
     const error = Cause.squash(result.cause);
-    Dialog.alert(
+    Dialog.error(
       gt("Could not update environment"),
       error instanceof Error
         ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
@@ -151,7 +157,7 @@ export function ConnectionEnvironmentRow(props: {
           ) : null}
           {diagnosis ? (
             <>
-              <Text className="text-xs text-danger-foreground">{diagnosis.headline}</Text>
+              <ErrorText className="text-xs text-danger-foreground">{diagnosis.headline}</ErrorText>
               {connectionState.attempt > 0 ? (
                 <Text className="text-xs text-foreground-muted">
                   {gt("Retrying · attempt {attempt}", { attempt: connectionState.attempt })}
@@ -159,7 +165,11 @@ export function ConnectionEnvironmentRow(props: {
               ) : null}
             </>
           ) : statusLabel ? (
-            <Text
+            <ErrorText
+              enabled={hasConnectionFailure}
+              copyText={
+                statusTraceId ? `${statusLabel} ${gt("Trace ID:")} ${statusTraceId}` : statusLabel
+              }
               className={cn(
                 "text-xs",
                 hasConnectionFailure ? "text-danger-foreground" : "text-foreground-muted",
@@ -175,7 +185,7 @@ export function ConnectionEnvironmentRow(props: {
                   activation="longPress"
                 />
               ) : null}
-            </Text>
+            </ErrorText>
           ) : null}
           {freeze ? (
             <Text
@@ -236,6 +246,12 @@ export function ConnectionEnvironmentRow(props: {
                 product: "T3 Connect",
               })}
             </Text>
+          ) : isTailcat ? (
+            <Text className="text-sm leading-normal text-foreground-muted">
+              {gt("{transport} connection. Pair this environment again to change its address.", {
+                transport: "Tailcat",
+              })}
+            </Text>
           ) : (
             <>
               <ConnectionFormField
@@ -261,7 +277,7 @@ export function ConnectionEnvironmentRow(props: {
 
           {Platform.OS === "android" ? (
             <View className="flex-row items-center justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
+              {!canEditUrl ? null : (
                 <View className="flex-1">
                   <Button
                     label={gt("Save")}
@@ -289,7 +305,7 @@ export function ConnectionEnvironmentRow(props: {
             </View>
           ) : (
             <View className="flex-row justify-end gap-2">
-              {props.environment.isRelayManaged ? null : (
+              {!canEditUrl ? null : (
                 <Pressable
                   className="min-h-[42px] flex-1 flex-row items-center justify-center gap-1.5 rounded-[14px] bg-primary px-3.5 py-2.5 active:opacity-70"
                   onPress={handleSave}

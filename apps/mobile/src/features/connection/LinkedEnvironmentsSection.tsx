@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useGT } from "gt-react-native";
 import { RegistryContext } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -85,7 +86,8 @@ export function LinkedEnvironmentsSection(props: {
           return (
             <View key={link.environmentId} className="gap-0.5 p-4">
               <Text className="text-base font-t3-bold text-foreground">{link.label}</Text>
-              <Text
+              <ErrorText
+                enabled={health.kind !== "reachable" || health.expiresInDays !== null}
                 className={
                   health.kind === "reachable" && health.expiresInDays === null
                     ? "text-xs text-foreground-muted"
@@ -94,7 +96,7 @@ export function LinkedEnvironmentsSection(props: {
                 numberOfLines={2}
               >
                 {status}
-              </Text>
+              </ErrorText>
             </View>
           );
         })}

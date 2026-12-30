@@ -7,7 +7,10 @@ import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
-import { threadSteersDuringCompaction } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  threadCanSteer,
+  threadSteersDuringCompaction,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import {
   announcedRun,
@@ -106,14 +109,13 @@ import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/co
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   compactionBlocksSteering,
-  resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
-import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
+import { DEFAULT_FOLLOW_UP_BEHAVIOR, resolveFollowUpAction } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
 import { environmentThreadDetails } from "./threads";
 import {
@@ -169,7 +171,8 @@ export function appendReviewCommentToDraft(input: {
       reidentifyComposerContext(upgraded.text, upgraded.records, uuidv4),
     )
   ) {
-    Dialog.alert(
+    Dialog.threadError(
+      input.threadId,
       m(msg("Too many context items")),
       m(msg("Remove some context from the draft and try again.")),
     );
@@ -421,7 +424,16 @@ export function useThreadComposerState(input: {
     run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
     messages: selectedThreadMessages,
   });
-  const canSteerActiveTurn = queueWorkflow?.canPromoteToSteer === true && !compactionBlocksSteer;
+  const selectedDraftAttachmentsCount = useComposerDraft(composerDraftKey).attachments.length;
+  const canSteerActiveTurn =
+    queueWorkflow?.canPromoteToSteer === true &&
+    !compactionBlocksSteer &&
+    threadCanSteer(selectedThreadProjection?.projection ?? null, {
+      compactCommandIsActive,
+      compactionRunning,
+      activeRunId,
+      hasAttachments: selectedDraftAttachmentsCount > 0,
+    });
   // A stop or a restart holds the queue, completion wakes included, until it
   // is resumed; the queue sheet lists only the user's own messages.
   const queueHeld = queueWorkflow?.isHeld === true;
@@ -508,14 +520,19 @@ export function useThreadComposerState(input: {
       edit.existingAttachments.length === 0 &&
       draft.attachments.length === 0
     ) {
-      Dialog.alert(m(msg("Add a message")), m(msg("A queued message cannot be left empty.")));
+      Dialog.threadError(
+        thread.id,
+        m(msg("Add a message")),
+        m(msg("A queued message cannot be left empty.")),
+      );
       return;
     }
     if (
       edit.existingAttachments.length + draft.attachments.length >
       PROVIDER_SEND_TURN_MAX_ATTACHMENTS
     ) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Too many attachments")),
         m(
           msg("Remove attachments until there are at most {max}.", {
@@ -527,7 +544,8 @@ export function useThreadComposerState(input: {
     }
     // A queued message stays in its thread, so saving `/side` would send it to main.
     if (parseSideChatCommand(text)) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Queued message not updated")),
         m(
           msg("A queued message can't move to a side chat. Remove {side} or {btw} to save it.", {
@@ -559,7 +577,8 @@ export function useThreadComposerState(input: {
       setIsSavingQueuedEdit(false);
       finishSave(false);
       const error = squashAtomCommandFailure(prepared);
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not save the queued message")),
         errorDisplayMessage(error, m) ?? m(msg("Your edit is still in the composer.")),
       );
@@ -598,7 +617,8 @@ export function useThreadComposerState(input: {
     if (result._tag !== "Success") {
       // The run left the queue during the save; its exit already told the composer what happened.
       if (!finishSave(false)) return;
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not save the queued message")),
         m(msg("It may have already started. Your edit is still in the composer.")),
       );
@@ -673,11 +693,12 @@ export function useThreadComposerState(input: {
         modelSelection,
         thread.projectId,
       );
-      Dialog.alert(title, detail);
+      Dialog.threadError(thread.id, title, detail);
     };
     // Recovery preserves over-cap attachments; require trimming or outbox delivery would reject indefinitely.
     if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Too many attachments")),
         m(
           msg("Remove attachments until there are at most {max}.", {
@@ -690,7 +711,7 @@ export function useThreadComposerState(input: {
 
     const contextBlockReason = composerContextSendBlockReason(draft.context);
     if (contextBlockReason) {
-      Dialog.alert(m(msg("Too much context")), contextBlockReason);
+      Dialog.threadError(thread.id, m(msg("Too much context")), contextBlockReason);
       return null;
     }
 
@@ -698,7 +719,7 @@ export function useThreadComposerState(input: {
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
-        Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);
+        Dialog.threadError(thread.id, m(msg("Side chat not started")), sideChatUnavailableReason);
       } else if (
         sideChatCommand.prompt.length === 0 &&
         attachments.length === 0 &&
@@ -761,7 +782,8 @@ export function useThreadComposerState(input: {
           appendComposerDraftAttachments(threadKey, attachments, { restore: true });
           if (AsyncResult.isFailure(started)) {
             const error = squashAtomCommandFailure(started);
-            Dialog.alert(
+            Dialog.threadError(
+              thread.id,
               m(msg("Side chat not started")),
               error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
             );
@@ -868,22 +890,22 @@ export function useThreadComposerState(input: {
     // Resolve at send time because outbox delivery may be delayed.
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
-    const followUpAction = resolveComposerDispatchMode({
-      running: activeThreadBusy && canSteerActiveTurn,
-      alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
-      activeTurnDefault,
-    });
-    const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
-      (status) => status === "preparing" || status === "starting",
-    );
-    const followUpDispatchMode = setupRunning
-      ? "queue"
-      : followUpAction === "auto"
-        ? null
-        : followUpAction;
-
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
+    const followUpDispatchMode = resolveFollowUpAction({
+      running: activeThreadBusy,
+      canSteer:
+        canSteerActiveTurn &&
+        !freshContext &&
+        threadCanSteer(selectedThreadProjection?.projection ?? null, {
+          compactCommandIsActive,
+          compactionRunning,
+          activeRunId,
+          hasAttachments: attachments.length > 0,
+        }),
+      followUpBehavior: followUpOverride ?? activeTurnDefault,
+    });
+
     const metadata = makeQueuedMessageMetadata();
     // A fresh session drops the context a compaction would summarize. Only a send the notice
     // announced compacts, since the notice's minute clock can trail the exact deadline.
@@ -911,7 +933,12 @@ export function useThreadComposerState(input: {
         ? { compactBeforeSend, dispatchMode: "queue" as const }
         : followUpDispatchMode === null
           ? {}
-          : { dispatchMode: followUpDispatchMode }),
+          : {
+              dispatchMode: followUpDispatchMode,
+              ...(followUpDispatchMode !== "queue" && activeRunId !== null
+                ? { targetRunId: activeRunId }
+                : {}),
+            }),
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
@@ -995,7 +1022,7 @@ export function useThreadComposerState(input: {
         modelSelection,
         thread.projectId,
       );
-      Dialog.alert(title, detail);
+      Dialog.threadError(thread.id, title, detail);
       return null;
     }
     const metadata = makeQueuedMessageMetadata();

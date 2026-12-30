@@ -1,4 +1,4 @@
-import { AppText as Text } from "../../components/ui/AppText";
+import { ErrorText } from "../../components/ui/ErrorText";
 import { cn } from "../../lib/cn";
 import type { ComponentProps, ReactNode } from "react";
 import { Pressable, View } from "react-native";
@@ -36,15 +36,20 @@ export function WorkLogPressable({
   children: ReactNode;
   rowSizing?: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  return (
+  const content = (
+    <View
+      className="flex-row items-center gap-1.5"
+      style={{ minHeight: rowSizing?.estimatedRowHeight ?? THREAD_WORK_ROW_MIN_HEIGHT }}
+    >
+      {children}
+    </View>
+  );
+  return props.onPress || props.onLongPress ? (
     <Pressable {...props} hitSlop={4} className="rounded-md px-0.5 py-0 active:bg-subtle">
-      <View
-        className="flex-row items-center gap-1.5"
-        style={{ minHeight: rowSizing?.estimatedRowHeight ?? THREAD_WORK_ROW_MIN_HEIGHT }}
-      >
-        {children}
-      </View>
+      {content}
     </Pressable>
+  ) : (
+    <View className="px-0.5">{content}</View>
   );
 }
 
@@ -56,7 +61,9 @@ export function WorkLogLabel({
   tone?: "default" | "danger" | "warning";
 }) {
   return (
-    <Text
+    <ErrorText
+      enabled={tone === "danger" && typeof children === "string"}
+      copyText={typeof children === "string" ? children : ""}
       selectable={false}
       numberOfLines={1}
       ellipsizeMode="tail"
@@ -67,6 +74,6 @@ export function WorkLogLabel({
       )}
     >
       {children}
-    </Text>
+    </ErrorText>
   );
 }

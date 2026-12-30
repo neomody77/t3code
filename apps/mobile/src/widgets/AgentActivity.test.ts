@@ -59,6 +59,31 @@ function row(overrides: Partial<AgentActivityRowProps>): AgentActivityRowProps {
 }
 
 describe("AgentActivity", () => {
+  it.each(["light", "dark"])(
+    "keeps the square template undistorted in the compact %s island",
+    (colorScheme) => {
+      const layout = render(
+        {
+          title: "t3lite",
+          subtitle: "",
+          activeCount: 1,
+          updatedAt: row({}).updatedAt,
+          activities: [row({})],
+        },
+        { colorScheme, widgetRenderingMode: "fullColor" },
+      );
+      expect(layout.compactLeading).toMatchObject({
+        props: {
+          children: { props: { assetName: "T3Mark" } },
+          modifiers: expect.arrayContaining([
+            { width: 35, height: 35 },
+            { width: 21, height: 14 },
+          ]),
+        },
+      });
+    },
+  );
+
   it("drops the agent count from the expanded Dynamic Island once the activity is stale", () => {
     const layout = render(
       {

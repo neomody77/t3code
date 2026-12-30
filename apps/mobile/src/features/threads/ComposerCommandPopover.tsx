@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   resolveProviderSkillSourceKind,
   type ProviderSkillSourceKind,
@@ -83,6 +84,16 @@ export type ComposerCommandItem =
       readonly option: ModelOption;
       readonly label: string;
       readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "wiki";
+      readonly space: string;
+      readonly spaceLabel: string;
+      readonly path: string;
+      readonly title: string;
+      readonly label: string;
+      readonly description: string;
     };
 
 interface ComposerCommandPopoverProps {
@@ -134,6 +145,8 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
       return null;
     case "thread":
       return "text.bubble";
+    case "wiki":
+      return "doc.text";
     case "environment":
       return ENVIRONMENT_MACHINE_SYMBOLS[item.machine];
   }
@@ -275,9 +288,9 @@ export const ComposerCommandPopover = memo(function ComposerCommandPopover(
         </ScrollView>
       ) : (
         <View className="px-3.5 py-2.5">
-          <Text className="text-xs text-foreground-tertiary">
+          <ErrorText enabled={!!props.error} className="text-xs text-foreground-tertiary">
             {props.error ?? emptyText(props.triggerKind, props.isLoading, m)}
-          </Text>
+          </ErrorText>
         </View>
       )}
     </PopoverSurface>

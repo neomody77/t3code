@@ -12,6 +12,8 @@ export function MediaPreviewHeader(props: {
   readonly media: ReturnType<typeof useMediaActions>;
   readonly closeAccessibilityLabel: string;
   readonly onClose: () => void;
+  readonly onCrop?: () => void;
+  readonly cropAccessibilityLabel?: string;
 }) {
   return (
     <>
@@ -19,6 +21,16 @@ export function MediaPreviewHeader(props: {
         <AppText className="flex-1 font-t3-medium text-base text-white" numberOfLines={2}>
           {props.title}
         </AppText>
+        {props.onCrop ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.cropAccessibilityLabel ?? "Crop image"}
+            onPress={props.onCrop}
+            className="size-11 items-center justify-center"
+          >
+            <SymbolView name="crop" size={20} tintColor="#ffffff" type="monochrome" />
+          </Pressable>
+        ) : null}
         <MediaActionsMenu media={props.media} inModal />
         <Pressable
           accessibilityRole="button"

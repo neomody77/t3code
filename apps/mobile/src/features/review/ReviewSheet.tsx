@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -643,7 +644,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
           <Text className="text-sm font-t3-bold text-foreground">
             <T>Review unavailable</T>
           </Text>
-          <Text className="text-xs leading-normal text-foreground-muted">{error}</Text>
+          <ErrorText className="text-xs leading-normal text-foreground-muted">{error}</ErrorText>
         </ContentBand>,
       );
     }

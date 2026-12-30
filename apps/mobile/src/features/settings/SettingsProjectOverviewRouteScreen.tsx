@@ -190,7 +190,7 @@ function ProjectOverviewContent(props: {
     setIsOrganizing(true);
     for (const member of allMembers) {
       if (!readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope)) {
-        Dialog.alert(
+        Dialog.error(
           gt("Failed to update project"),
           gt("This connection can no longer change it."),
         );
@@ -203,7 +203,7 @@ function ProjectOverviewContent(props: {
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
-          Dialog.alert(
+          Dialog.error(
             gt('Failed to update "{project}"', { project: member.title }),
             error instanceof Error
               ? (errorDisplayMessage(error, m) ?? error.message)
@@ -226,7 +226,7 @@ function ProjectOverviewContent(props: {
     const environment = props.environments.find(
       (entry) => entry.environmentId === denied.environmentId,
     );
-    Dialog.alert(
+    Dialog.error(
       gt("Failed to remove project"),
       environment
         ? gt("This connection cannot change projects in {environment}.", {
@@ -275,7 +275,7 @@ function ProjectOverviewContent(props: {
             if (result._tag === "Failure") {
               if (!isAtomCommandInterrupted(result)) {
                 const error = squashAtomCommandFailure(result);
-                Dialog.alert(
+                Dialog.error(
                   gt('Failed to remove "{project}"', { project: member.title }),
                   error instanceof Error
                     ? (errorDisplayMessage(error, m) ?? error.message)

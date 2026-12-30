@@ -1,3 +1,4 @@
+import { ErrorText } from "./ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { videoMimeType } from "@t3tools/shared/video";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -156,9 +157,9 @@ function OpenVideoPreviewModal(props: {
           />
         )}
         {playback.error ? (
-          <AppText accessibilityRole="alert" className="px-4 pb-3 text-sm text-white/80">
+          <ErrorText accessibilityRole="alert" className="px-4 pb-3 text-sm text-white/80">
             {playback.error}
-          </AppText>
+          </ErrorText>
         ) : null}
         <Pressable
           accessibilityRole="button"

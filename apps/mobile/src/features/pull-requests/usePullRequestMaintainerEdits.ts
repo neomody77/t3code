@@ -47,7 +47,7 @@ export function usePullRequestMaintainerEdits(
     if (AsyncResult.isFailure(response)) {
       setChoice(previousChoice);
       const cause = squashAtomCommandFailure(response);
-      Dialog.alert(
+      Dialog.error(
         gt("Could not save maintainer access"),
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)

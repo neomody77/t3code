@@ -132,7 +132,7 @@ function NativeVideoPreview(props: {
       if (controller.signal.aborted) return;
       // AVKit gives no retry, so re-mint now; the minted URL may already be unusable.
       if (ready) reauthorize();
-      Dialog.alert(
+      Dialog.error(
         m(msg("Could not open video")),
         ready
           ? m(

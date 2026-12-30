@@ -47,9 +47,9 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
     { text: spec.titleText ?? spec.text, attachments: spec.uploadedAttachments },
     m,
   );
-  const isWorktree = spec.workspaceMode === "worktree";
   return {
     commandId: CommandId.make(spec.commandId),
+    resendAfterSocketLoss: false,
     creationSource: "mobile" as const,
     threadId: ThreadId.make(spec.threadId),
     message: {
@@ -70,25 +70,10 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
         modelSelection: spec.modelSelection,
         runtimeMode: spec.runtimeMode,
         interactionMode: spec.interactionMode,
-        branch: spec.branch,
-        worktreePath: isWorktree ? null : spec.worktreePath,
+        branch: null,
+        worktreePath: spec.worktreePath,
         createdAt: spec.createdAt,
       },
-      ...(isWorktree
-        ? {
-            prepareWorktree: {
-              projectCwd: spec.projectCwd,
-              // The launch needs a base ref; the server ignores it for a plain project folder.
-              baseBranch: spec.branch ?? "HEAD",
-              branch: spec.worktreeBranchName,
-              ...(spec.startFromOrigin ? { startFromOrigin: true } : {}),
-              ...(spec.worktreeRepositories === undefined
-                ? {}
-                : { repositories: spec.worktreeRepositories.map((path) => ({ path })) }),
-            },
-            runSetupScript: true,
-          }
-        : {}),
     },
     createdAt: spec.createdAt,
   };

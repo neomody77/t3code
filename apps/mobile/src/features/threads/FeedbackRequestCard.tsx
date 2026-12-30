@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { T, msg, useMessages, useGT } from "gt-react-native";
 import { pipe } from "effect/Function";
 import {
@@ -144,9 +145,13 @@ function PendingFeedbackRequest(props: {
       ) : null}
       <FeedbackPreview preview={feedbackCardPreview(props.item, includeConversation)} />
       {error !== null ? (
-        <Text accessibilityRole="alert" className="font-sans text-sm text-danger-foreground">
+        <ErrorText
+          threadId={props.item.threadId}
+          accessibilityRole="alert"
+          className="font-sans text-sm text-danger-foreground"
+        >
           {error}
-        </Text>
+        </ErrorText>
       ) : !canAnswer ? (
         <Text className="font-sans text-xs text-foreground-muted">
           <T>Only someone who can run agents on this machine can send or decline it.</T>

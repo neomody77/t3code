@@ -65,6 +65,8 @@ export function useThreadListV2(input: {
   readonly workingShelfExpanded: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
+  readonly folderTagsByEnvironment?: LayoutInput["folderTagsByEnvironment"];
+  readonly expandedLabelFolders?: LayoutInput["expandedLabelFolders"];
   readonly selectedThreadKey: string | null;
 }) {
   const { threads, workingShelfEnabled } = input;
@@ -152,6 +154,12 @@ export function useThreadListV2(input: {
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         settledShelfExpanded: input.settledShelfExpanded,
+        ...(input.folderTagsByEnvironment === undefined
+          ? {}
+          : { folderTagsByEnvironment: input.folderTagsByEnvironment }),
+        ...(input.expandedLabelFolders === undefined
+          ? {}
+          : { expandedLabelFolders: input.expandedLabelFolders }),
         selectedThreadKey: input.selectedThreadKey,
         isListedSettled: isListed,
         unloadedSettledCount: unloadedCount(
@@ -184,6 +192,8 @@ export function useThreadListV2(input: {
       inbox.isWorking,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
+      input.folderTagsByEnvironment,
+      input.expandedLabelFolders,
       input.selectedThreadKey,
       isListed,
       unloadedCount,
@@ -215,6 +225,7 @@ export function useThreadListV2(input: {
       buildThreadListV2ListItems({
         items: layout.items,
         pendingTasks,
+        ...(layout.labelFolders === undefined ? {} : { labelFolders: layout.labelFolders }),
         workingCount: layout.workingCount,
         workingShelfExpanded: input.workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,

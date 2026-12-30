@@ -83,7 +83,7 @@ export function useMediaActions(
     return task(source, signal)
       .catch((error: unknown) => {
         if (!signal.aborted) {
-          Dialog.alert(
+          Dialog.error(
             kind === "share" ? m(msg("Could not share file")) : m(msg("Could not save image")),
             errorDisplayMessage(error, m) ?? m(msg("Try again.")),
           );

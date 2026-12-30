@@ -67,7 +67,9 @@ export function PdfPreview(props: { readonly uri: string }) {
   if (error) {
     return (
       <View className="flex-1 gap-4 bg-card">
-        <FilePreviewNotice title={gt("Could not load PDF")}>{error}</FilePreviewNotice>
+        <FilePreviewNotice error={true} title={gt("Could not load PDF")}>
+          {error}
+        </FilePreviewNotice>
         <View className="items-center">
           <ControlPill label={gt("Try again")} variant="pill" onPress={refresh} />
         </View>

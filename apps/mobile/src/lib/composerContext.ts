@@ -40,6 +40,7 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
+import { collectWikiLinks } from "@t3tools/shared/wikiLinks";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 
 const isMessageContext = Schema.is(OrchestrationMessageContext);
@@ -216,17 +217,20 @@ export function composerContextEditorTokens(
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
+  const wikiLinks = collectWikiLinks(text);
   const inlineTokens = tokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || knownSkills.has(token.value)) &&
       !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !citations.some((ref) => token.start < ref.end && token.end > ref.start),
+      !citations.some((ref) => token.start < ref.end && token.end > ref.start) &&
+      !wikiLinks.some((ref) => token.start < ref.end && token.end > ref.start),
   );
   const taken = [
     ...inlineTokens,
     ...references,
     ...citations,
+    ...wikiLinks,
     ...composerMathRanges(text, markdownMathRanges),
   ];
   const models = modelTokens.filter(
@@ -238,6 +242,11 @@ export function composerContextEditorTokens(
       type: "context" as const,
       value: ref.label,
       ...ref,
+    })),
+    ...wikiLinks.map((link) => ({
+      type: "wiki" as const,
+      value: link.label,
+      ...link,
     })),
     ...models.map((mention) => ({
       type: "model" as const,

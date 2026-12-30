@@ -1,3 +1,4 @@
+import { ErrorText } from "../../../components/ui/ErrorText";
 import { Button } from "../../../components/ui/Button";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { View } from "react-native";
@@ -52,11 +53,11 @@ export function GuideNotice({ state }: { readonly state: ReturnType<typeof useRe
             loading={busy}
           />
         ) : (
-          <Text className="text-xs text-foreground-muted">
+          <ErrorText enabled={notice.kind === "failed"} className="text-xs text-foreground-muted">
             {notice.kind === "failed"
               ? gt("Reconnect or ask someone with write access to retry.")
               : gt("Writing a guide requires a connection and write access.")}
-          </Text>
+          </ErrorText>
         )}
         {notice.kind === "writing" && state.data?.run?._tag === "Running" ? (
           <Text className="shrink text-xs text-foreground-muted">

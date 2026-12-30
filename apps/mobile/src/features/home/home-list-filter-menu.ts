@@ -1,3 +1,4 @@
+import type { ThreadLabelSummary } from "@t3tools/client-runtime/thread-tags";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
@@ -39,6 +40,10 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly onEditLabelFilters: (environmentId: EnvironmentId) => void;
+    readonly labels?: ReadonlyArray<ThreadLabelSummary>;
+    readonly activeTag?: string | null;
+    readonly onSelectTag?: (tag: string | null) => void;
   },
   resolve: MessageResolver = m,
 ): AppBarMenuItem[] {
@@ -83,6 +88,71 @@ export function buildHomeListFilterMenuItems(
           onPress: () => props.onProjectChange(project.key),
         })),
       ],
+    });
+  }
+
+  const filterEnvironment =
+    props.selectedEnvironmentId === null
+      ? props.environments.length === 1
+        ? props.environments[0]
+        : undefined
+      : props.environments.find(
+          (environment) => environment.environmentId === props.selectedEnvironmentId,
+        );
+  const labelOptions = props.labels ?? [];
+  const activeTag = props.activeTag ?? null;
+  if (labelOptions.length > 0 || activeTag !== null) {
+    items.push({
+      id: "labels",
+      title: resolve(msg("Labels")),
+      items: [
+        ...(activeTag !== null
+          ? [
+              {
+                id: "labels:clear",
+                title: resolve(msg("All labels")),
+                selected: false,
+                onPress: () => props.onSelectTag?.(null),
+              },
+            ]
+          : []),
+        ...labelOptions.map((label) => ({
+          id: `label:${label.tag}`,
+          title: label.isFolder ? `📁 ${label.tag}` : `#${label.tag}`,
+          subtitle: String(label.count),
+          selected: activeTag === label.tag,
+          onPress: () => props.onSelectTag?.(activeTag === label.tag ? null : label.tag),
+        })),
+        ...(filterEnvironment
+          ? [
+              {
+                id: "labels:manage",
+                title: resolve(msg("Manage labels & folders…")),
+                onPress: () => props.onEditLabelFilters(filterEnvironment.environmentId),
+              },
+            ]
+          : props.environments.map((environment) => ({
+              id: `labels:${environment.environmentId}`,
+              title: environment.label,
+              onPress: () => props.onEditLabelFilters(environment.environmentId),
+            }))),
+      ],
+    });
+  } else {
+    items.push({
+      id: "labels",
+      title: resolve(msg("Labels…")),
+      ...(filterEnvironment
+        ? {
+            onPress: () => props.onEditLabelFilters(filterEnvironment.environmentId),
+          }
+        : {
+            items: props.environments.map((environment) => ({
+              id: `labels:${environment.environmentId}`,
+              title: environment.label,
+              onPress: () => props.onEditLabelFilters(environment.environmentId),
+            })),
+          }),
     });
   }
 

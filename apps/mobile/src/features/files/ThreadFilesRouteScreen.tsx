@@ -74,6 +74,7 @@ import {
   needsWorkspaceFileContents,
 } from "./filePath";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
+import { useWorkspaceFileDownload } from "./useWorkspaceFileDownload";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
 
 function FilesBrowserHeader(props: {
@@ -324,7 +325,7 @@ function FileContent(props: {
   if (props.fileError && props.fileContents === null) {
     return (
       <View className="flex-1 items-center justify-center bg-sheet px-6">
-        <EmptyState title={gt("File unavailable")} detail={props.fileError} />
+        <EmptyState error={true} title={gt("File unavailable")} detail={props.fileError} />
       </View>
     );
   }
@@ -436,6 +437,7 @@ function FilesUnavailable({
       <ScreenContent>
         <View className="flex-1 items-center justify-center px-6">
           <EmptyState
+            error={true}
             title={title ?? gt("Files unavailable")}
             detail={detail ?? gt("This thread does not have an active workspace path.")}
           />
@@ -498,6 +500,12 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     messages,
   );
   const { canReadFiles } = fileAccess;
+  const { download, busy: downloading } = useWorkspaceFileDownload({
+    environmentId,
+    threadId,
+    cwd,
+    canReadFiles,
+  });
   const entriesQuery = useFileTreeEntries({
     environmentId,
     cwd: canReadFiles && !hasFileInspector ? cwd : null,
@@ -540,6 +548,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const renderInspector = () =>
     environmentId !== null && cwd !== null ? (
       <ThreadFileNavigatorPane
+        threadId={threadId}
         cwd={cwd}
         environmentId={environmentId}
         projectName={projectName}
@@ -624,6 +633,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
           searchTruncated={entriesQuery.searchTruncated}
           selectedPath={entriesQuery.selectedPath}
           onPreviewFile={handlePreviewFile}
+          onDownloadFile={downloading ? undefined : download}
           onRefresh={entriesQuery.refresh}
           onSelectFile={(path) => {
             entriesQuery.selectPath(path);
@@ -660,6 +670,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     messages,
   );
   const { canReadFiles } = fileAccess;
+  const { download, busy: downloading } = useWorkspaceFileDownload({
+    environmentId,
+    threadId,
+    cwd,
+    canReadFiles,
+  });
   const targetPath =
     cwd !== null && relativePath !== null ? resolveWorkspaceFilePath(cwd, relativePath) : null;
   const metadata = useEnvironmentQuery(
@@ -831,6 +847,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const renderInspector = () =>
     fileInspector.supported && environmentId !== null && cwd !== null ? (
       <ThreadFileNavigatorPane
+        threadId={threadId}
         cwd={directoryPath ?? cwd}
         environmentId={environmentId}
         projectName={directoryPath ?? projectName}
@@ -897,6 +914,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             icon: "character.cursor.ibeam",
             inline: false,
             onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
+          } as const)
+        : null,
+      download && directoryPath === null
+        ? ({
+            id: "download",
+            title: downloading ? gt("Downloading…") : gt("Download", { $context: "verb" }),
+            icon: "arrow.down.circle",
+            inline: false,
+            disabled: downloading,
+            onPress: () => download(relativePath),
           } as const)
         : null,
       ...(mediaSource
@@ -1065,6 +1092,11 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
             searchResultPaths={entriesQuery.searchResultPaths}
             searchTruncated={entriesQuery.searchTruncated}
             selectedPath={entriesQuery.selectedPath}
+            onDownloadFile={
+              download && !downloading
+                ? (path) => void download(resolveWorkspaceFilePath(directoryPath, path))
+                : undefined
+            }
             onRefresh={entriesQuery.refresh}
             onSelectFile={(path) => {
               entriesQuery.selectPath(path);

@@ -43,7 +43,10 @@ export function SubagentStopButton(props: {
         : interruptTurn({ environmentId: props.environmentId, input: target.input })
     ).finally(() => setStopping(false));
     if (result._tag === "Failure") {
-      Dialog.alert(workflow ? gt("Could not stop workflow") : gt("Could not stop agent"));
+      Dialog.threadError(
+        target.input.threadId,
+        workflow ? gt("Could not stop workflow") : gt("Could not stop agent"),
+      );
     }
   };
 

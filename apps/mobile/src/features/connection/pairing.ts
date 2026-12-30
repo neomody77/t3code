@@ -1,4 +1,5 @@
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
+import { isTailcatPairingUrl } from "@t3tools/client-runtime/connection";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
@@ -34,6 +35,15 @@ export function buildPairingUrl(host: string, code: string): string {
   const h = host.trim();
   const c = code.trim();
   if (!h) return "";
+  if (isTailcatPairingUrl(h)) {
+    try {
+      const url = new URL(h);
+      if (c) url.searchParams.set("pairingCode", c);
+      return url.toString();
+    } catch {
+      return h;
+    }
+  }
   if (!c) return h;
 
   try {
@@ -53,6 +63,11 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
 
   try {
     const parsed = new URL(trimmed);
+    if (isTailcatPairingUrl(trimmed)) {
+      const code = parsed.searchParams.get("pairingCode") ?? "";
+      parsed.searchParams.delete("pairingCode");
+      return { host: parsed.toString(), code };
+    }
     const hostedPairingRequest = readHostedPairingRequest(parsed);
     if (hostedPairingRequest) {
       return {

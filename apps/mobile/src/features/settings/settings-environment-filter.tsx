@@ -1,9 +1,11 @@
+import { clientDiagnostics } from "@t3tools/client-runtime/diagnostics";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { useLocale, useMessages } from "gt-react-native";
 import {
   createContext,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -67,6 +69,8 @@ function settingsProjectGroups(
 }
 
 interface SettingsEnvironmentSelection {
+  readonly diagnosticTarget: EnvironmentId | null;
+  readonly selectDiagnosticTarget: (id: EnvironmentId) => void;
   readonly selectedIds: ReadonlySet<EnvironmentId> | null;
   readonly selectedProjectKey: string | null;
   readonly setSelectedIds: Dispatch<SetStateAction<ReadonlySet<EnvironmentId> | null>>;
@@ -104,7 +108,23 @@ export function SettingsEnvironmentFilterProvider(props: {
     setSelectedProjectKey(projectKey);
   };
   const getSelectedProjectKey = () => currentProjectKey.current;
+  // Keep the chosen server while the user leaves Settings to reproduce a problem.
+  const [diagnosticTarget, selectDiagnosticTarget] = useState<EnvironmentId | null>(null);
+  const targetInScope =
+    diagnosticTarget && (selectedIds === null || selectedIds.has(diagnosticTarget))
+      ? diagnosticTarget
+      : null;
+  if (targetInScope !== diagnosticTarget) selectDiagnosticTarget(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke any pending server pull when its target leaves the settings scope; keep the local rolling log intact
+  useLayoutEffect(() => {
+    if (!targetInScope) return;
+    return () => {
+      clientDiagnostics.revoke(targetInScope);
+    };
+  }, [targetInScope]);
   const value = {
+    diagnosticTarget: targetInScope,
+    selectDiagnosticTarget,
     selectedIds,
     selectedProjectKey,
     setSelectedIds,
@@ -149,6 +169,8 @@ export function useSettingsEnvironmentFilter() {
   );
   return useMemo(
     () => ({
+      diagnosticTarget: selection.diagnosticTarget,
+      selectDiagnosticTarget: selection.selectDiagnosticTarget,
       availableTargets,
       selectedTargets,
       selectedIds,
@@ -164,6 +186,8 @@ export function useSettingsEnvironmentFilter() {
         ),
     }),
     [
+      selection.diagnosticTarget,
+      selection.selectDiagnosticTarget,
       environments,
       availableTargets,
       selectedTargets,

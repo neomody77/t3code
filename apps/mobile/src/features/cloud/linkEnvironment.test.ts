@@ -1,4 +1,4 @@
-import { beforeEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -196,7 +196,12 @@ function requestBodyText(body: BodyInit | null | undefined): string {
 }
 
 describe("mobile cloud link environment client", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   beforeEach(() => {
+    vi.stubEnv("EXPO_PUBLIC_T3_ACCOUNT_ENABLED", "1");
     vi.restoreAllMocks();
     createProofMock.mockClear();
   });

@@ -2,6 +2,7 @@ import { View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ErrorText } from "../../components/ui/ErrorText";
 import { cn } from "../../lib/cn";
 
 export function FilePreviewLoading(props: {
@@ -21,7 +22,15 @@ export function FilePreviewLoading(props: {
   );
 }
 
-export function FilePreviewNotice(props: { readonly title?: string; readonly children: string }) {
+export function FilePreviewNotice(props: {
+  readonly title?: string;
+  readonly children: string;
+  readonly error?: boolean;
+}) {
+  const Message = props.error ? ErrorText : Text;
+  const copyProps = props.error
+    ? { copyText: props.title ? `${props.title}\n\n${props.children}` : props.children }
+    : {};
   return (
     <View className="border-b border-warning-border bg-warning px-4 py-2">
       {props.title ? (
@@ -29,7 +38,9 @@ export function FilePreviewNotice(props: { readonly title?: string; readonly chi
           {props.title}
         </Text>
       ) : null}
-      <Text className="text-xs leading-snug text-warning-foreground">{props.children}</Text>
+      <Message {...copyProps} className="text-xs leading-snug text-warning-foreground">
+        {props.children}
+      </Message>
     </View>
   );
 }

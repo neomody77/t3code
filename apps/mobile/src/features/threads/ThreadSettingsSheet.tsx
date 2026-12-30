@@ -551,7 +551,7 @@ function ThreadSettingsSessionProvider(
   const commitPendingModel = () => {
     if (pendingModel) {
       if (!canCommitPendingModel(pendingModel, props.providerGroups)) {
-        Dialog.alert(
+        Dialog.error(
           gt("Model unavailable"),
           gt("Set up this provider on web or desktop, or select another model."),
         );
@@ -1102,7 +1102,7 @@ function ThreadSettingsMainContent(props: {
       .then((result) => {
         setIsRefreshingProviders(false);
         const error = providerCatalogRefreshError(result);
-        if (error) Dialog.alert(gt("Could not refresh models"), error);
+        if (error) Dialog.error(gt("Could not refresh models"), error);
       });
   };
   const [listLoaded, setListLoaded] = useState(false);

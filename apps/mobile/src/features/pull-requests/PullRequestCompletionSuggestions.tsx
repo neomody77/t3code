@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
@@ -103,9 +104,12 @@ export function PullRequestCompletionSuggestions({
         </ScrollView>
       ) : (
         <View className="px-3.5 py-2.5">
-          <Text className="text-xs text-foreground-tertiary">
+          <ErrorText
+            enabled={completions.failed && !completions.isLoading}
+            className="text-xs text-foreground-tertiary"
+          >
             {m(copy[completions.isLoading ? "pending" : completions.failed ? "failed" : "none"])}
-          </Text>
+          </ErrorText>
         </View>
       )}
     </GlassSurface>

@@ -168,6 +168,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (hadQueuedRuns.current) navigation.goBack();
   }, [navigation, queuedRuns.length]);
 
+  const canPromoteRow = (
+    run: { readonly freshContext?: boolean | null },
+    attachments: ReadonlyArray<unknown>,
+  ) =>
+    (workflow?.canPromoteToSteer ?? false) &&
+    (run.freshContext !== true || workflow?.promoteSkipsCompaction === true) &&
+    (attachments.length === 0 ||
+      workflow?.activeSteeringAcceptsAttachments !== false ||
+      workflow?.promoteSkipsCompaction === true);
+
   const act = async (runId: RunId, action: QueueAction) => {
     if (busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
@@ -211,12 +221,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
         : workflow?.canSendNow
           ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-          : workflow?.activeRun && workflow.canPromoteToSteer
+          : workflow?.activeRun &&
+              canPromoteRow(queuedRuns[index]!.run, queuedRuns[index]!.attachments)
             ? await promote({
                 ...target,
                 input: {
                   threadId: target.threadId,
                   queuedRunId: runId,
+                  messageId: queuedRuns[index]!.messageId,
                   targetRunId: workflow.activeRun.id,
                 },
               })
@@ -225,7 +237,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     setBusyRunId(null);
     if (action === "steer" && result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.threadError(
+        target.threadId,
         m(msg("Could not send queued message")),
         errorDisplayMessage(error, m) ?? m(msg("Try again.")),
       );
@@ -262,7 +275,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               // A usage limit holds the queue until the composer's Resume thread continues the run.
               if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
                 const error = squashAtomCommandFailure(result);
-                Dialog.alert(
+                Dialog.threadError(
+                  target.threadId,
                   gt("Could not resume queue"),
                   errorDisplayMessage(error, m) ?? gt("Try again."),
                 );
@@ -280,12 +294,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const rowCanPromote = canPromoteRow(run, attachments);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-          canPromoteToSteer:
-            (workflow?.canPromoteToSteer ?? false) &&
-            (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
+          canPromoteToSteer: rowCanPromote,
           canSendNow: workflow?.canSendNow ?? false,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
@@ -310,7 +323,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(rowCanPromote || workflow?.canSendNow
                       ? [
                           {
                             id: "steer",
@@ -382,7 +395,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {rowCanPromote || workflow?.canSendNow ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"

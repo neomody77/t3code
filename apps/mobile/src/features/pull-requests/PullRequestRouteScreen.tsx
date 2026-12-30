@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import {
   isFileDiffCollapsed,
   withFileDiffFold,
@@ -1357,7 +1358,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
         </Text>
       ) : null}
       {viewed.error ? (
-        <Text className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</Text>
+        <ErrorText className="px-4 py-2 text-xs text-danger-foreground">{viewed.error}</ErrorText>
       ) : null}
       {staleDiff ? (
         <View
@@ -1475,6 +1476,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
             </View>
           ) : !result.isPending && !result.error && !seekingFile ? (
             <EmptyState
+              error={true}
               title={gt("Diff unavailable")}
               detail={gt(
                 "Open this {term, select, mr {merge request} cr {change request} other {pull request}} on its provider to view the changes.",

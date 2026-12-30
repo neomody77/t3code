@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import type { ReactNode } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -5,6 +6,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
 export function ThreadContextDivider(props: {
+  threadId?: string | undefined;
   label: string;
   icon?: AppSymbolName;
   iconColor: ColorValue;
@@ -32,7 +34,9 @@ export function ThreadContextDivider(props: {
               showIcon={false}
             />
           ) : (
-            <Text
+            <ErrorText
+              threadId={props.threadId ?? null}
+              enabled={props.failed}
               className={
                 props.failed
                   ? "shrink font-t3-medium text-xs text-danger-foreground"
@@ -40,7 +44,7 @@ export function ThreadContextDivider(props: {
               }
             >
               {props.label}
-            </Text>
+            </ErrorText>
           )}
         </View>
         {props.children}

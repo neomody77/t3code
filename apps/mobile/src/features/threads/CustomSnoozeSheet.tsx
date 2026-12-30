@@ -1,4 +1,5 @@
 import { SheetHeader } from "../../components/ui/SheetHeader";
+import { NativeErrorText } from "../../components/ui/NativeErrorText";
 import {
   DatePicker,
   Host,
@@ -198,14 +199,14 @@ export function CustomSnoozeSheet(props: {
                   </HStack>
                 )}
                 {error ? (
-                  <Text
+                  <NativeErrorText
                     modifiers={[
                       font({ textStyle: "footnote" }),
                       foregroundStyle(colors["--color-danger-foreground"]),
                     ]}
                   >
                     {error}
-                  </Text>
+                  </NativeErrorText>
                 ) : null}
               </VStack>
             </Host>

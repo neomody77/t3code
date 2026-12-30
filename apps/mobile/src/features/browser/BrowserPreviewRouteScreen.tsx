@@ -109,7 +109,7 @@ function BrowserPreviewScreen({
   }, [focused, loaded, tabs.length, onClose]);
   const onPictureInPicture = (state: PreviewPictureInPictureState, detail?: string) => {
     setPictureInPicture({ supported: state.supported, active: state.active });
-    if (detail) Dialog.alert(m(msg("Picture in picture is unavailable")), detail);
+    if (detail) Dialog.error(m(msg("Picture in picture is unavailable")), detail);
   };
   const selectTab = (next: string) => {
     setPictureInPicture(NO_PICTURE_IN_PICTURE);
@@ -144,7 +144,7 @@ function BrowserPreviewScreen({
           onSubmit: (value) => {
             const url = normalizedOrNull(value);
             if (url === null)
-              Dialog.alert(
+              Dialog.error(
                 m(msg("Could not open this address")),
                 m(msg("Enter an http or https URL.")),
               );

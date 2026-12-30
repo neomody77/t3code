@@ -20,6 +20,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
+  error: vi.fn(),
   projects: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
@@ -70,7 +71,7 @@ vi.mock("../../state/olderSettledShelf", () => ({ useOlderSettledCount: () => 0 
 vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn(), error: mocks.error }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
 vi.mock("../triage/usePrepareTriage", () => ({ usePrepareTriage: () => mocks.prepareTriage }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
@@ -145,7 +146,6 @@ function setup() {
   let checkout = "main";
   let checkoutIsRepo = true;
   let holdStatus = false;
-  const emitters = new Map<string, (branch: string, isRepo?: boolean) => void>();
   const runtime = Atom.runtime(
     Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
       followStream: (_environmentId, source) => source,
@@ -161,7 +161,6 @@ function setup() {
             events.push(`start:${cwd}`);
             const emit = (refName: string, isRepo = true) =>
               void Queue.offerUnsafe(queue, { refName, isRepo });
-            emitters.set(cwd, emit);
             if (!holdStatus) emit(checkout, checkoutIsRepo);
           }),
           () => Effect.sync(() => void events.push(`stop:${cwd}`)),
@@ -234,8 +233,12 @@ function setup() {
       checkout = branch;
       checkoutIsRepo = isRepo;
     },
-    holdStatus() {
-      holdStatus = true;
+    reconnect() {
+      mocks.presentation.mockReturnValue({
+        isReady: true,
+        presentation: { connection: { phase: "connected", error: null } },
+      });
+      holdStatus = false;
     },
     offline() {
       mocks.presentation.mockReturnValue({
@@ -245,8 +248,16 @@ function setup() {
       holdStatus = true;
     },
     snapshot,
-    clearWorkspace(key: string) {
-      act(() => write(key, { workspaceSelection: undefined }));
+    expectNoGit() {
+      expect(events).toEqual([]);
+      expect(mocks.status).not.toHaveBeenCalled();
+      expect(mocks.refs).not.toHaveBeenCalled();
+      expect(current.isGitRepo).toBe(false);
+      expect(current.isGitRepoKnown).toBe(false);
+      expect(current.canChooseWorkspace).toBe(false);
+      expect(current.workspaceMode).toBe("local");
+      expect(current.currentCheckoutBranchName).toBeNull();
+      expect(current.selectedBranchName).toBeNull();
     },
     get current() {
       return current;
@@ -266,9 +277,6 @@ function setup() {
         await act(async () => current.setProject(projects[0]!));
       }
     },
-    async emit(cwd: string, branch: string, isRepo = true) {
-      await act(async () => emitters.get(cwd)!(branch, isRepo));
-    },
     async expireIdle() {
       await act(async () => vi.advanceTimersByTime(11_000));
     },
@@ -280,6 +288,49 @@ function setup() {
   };
 }
 
+const metadata = {
+  threadId: "new-thread",
+  commandId: "command",
+  messageId: "message",
+  createdAt: "2026-09-05T00:00:00.000Z",
+};
+
+it.each([
+  {
+    mode: "worktree",
+    branch: "fork/feature",
+    worktreePath: "/stale",
+    pullRequestReference: "https://github.com/acme/repo/pull/123",
+  },
+  { mode: "local", branch: null, worktreePath: "/cached", pullRequestReference: "#123" },
+  { mode: "worktree", branch: "feature", worktreePath: null },
+  { mode: "local", branch: "release", worktreePath: null },
+] as const)(
+  "blocks an edited $mode draft targeting $branch until another project is chosen",
+  async (workspaceSelection) => {
+    using screen = setup();
+    await screen.render(true);
+    const key = screen.current.draftKey!;
+    act(() => {
+      mocks.writeSettings(key, {
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        workspaceSelection,
+      });
+      screen.current.setPrompt("Edited instructions");
+    });
+    const build = () => screen.current.buildPendingTaskMessage(metadata);
+    expect(build()).toBeNull();
+    expect(build()).toBeNull();
+    expect(mocks.error).toHaveBeenCalledTimes(2);
+    expect(screen.snapshot(key).workspaceSelection).toEqual(workspaceSelection);
+    act(() => screen.current.setProject(screen.projects[1]!));
+    expect(build()).toMatchObject({
+      text: "Edited instructions",
+      creation: { projectId: "b", workspaceMode: "local", worktreePath: null },
+    });
+  },
+);
+
 it("keeps the draft on a project the screen picks as it mounts", async () => {
   using screen = setup();
   await screen.render(true, screen.projects[2]);
@@ -290,7 +341,7 @@ it("keeps the draft on a project the screen picks as it mounts", async () => {
   });
 });
 
-it("owns a status stream only while the draft is active, retaining draft choices on reopen", async () => {
+it("retains project and draft choices across environments and reopen without Git", async () => {
   using screen = setup();
   await screen.render(false);
   expect(screen.current.selectedProject).toEqual(screen.projects[0]);
@@ -298,95 +349,119 @@ it("owns a status stream only while the draft is active, retaining draft choices
   expect(mocks.createDraft).not.toHaveBeenCalled();
 
   await screen.render(true);
-  expect(screen.events).toEqual(["start:/a"]);
+  screen.expectNoGit();
+  expect(screen.current.workspaceCwd).toBe("/a");
   const draftKey = screen.current.draftKey!;
   act(() => screen.current.setPrompt("keep this draft"));
 
   await act(async () => screen.current.setProject(screen.projects[1]!));
   expect(screen.current.prompt).toBe("keep this draft");
   expect(screen.current.draftKey).toBe(draftKey);
-  expect(screen.events).toEqual(["start:/a", "start:/b"]);
+  expect(screen.current.workspaceCwd).toBe("/b");
   await act(async () => screen.current.selectEnvironment(EnvironmentId.make("two")));
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
   expect(screen.snapshot(draftKey).project).toEqual({
     environmentId: "two",
     projectId: "b",
   });
-  expect(screen.events).toEqual(["start:/a", "start:/b", "start:/b"]);
-  // A late old-project result cannot replace the current environment's checkout.
-  await screen.emit("/a", "stale-branch");
-  expect(screen.current.currentCheckoutBranchName).toBe("main");
+  screen.expectNoGit();
   expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  act(() => screen.current.setWorkspaceMode("worktree"));
-  act(() =>
-    screen.current.selectBranch({
-      name: "feature",
-      current: false,
-      isDefault: false,
-      worktreePath: null,
-    }),
-  );
-  act(() => screen.current.setStartFromOrigin(true));
-  const chosenWorkspace = screen.snapshot(draftKey).workspaceSelection;
-  expect(chosenWorkspace).toEqual({
+  // A persisted target must survive even though the Git controls are unavailable.
+  const chosenWorkspace = {
     mode: "worktree",
     branch: "feature",
     worktreePath: null,
     startFromOrigin: true,
-  });
+  } as const;
+  act(() => mocks.writeSettings(draftKey, { workspaceSelection: chosenWorkspace }));
+  expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 
   await screen.render(false);
   const settingsWrites = mocks.writeSettings.mock.calls.length;
   await screen.expireIdle();
-  expect.soft(screen.events.filter((event) => event.startsWith("stop:"))).toHaveLength(3);
+  screen.expectNoGit();
   expect(mocks.writeSettings).toHaveBeenCalledTimes(settingsWrites);
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
   expect(screen.current.prompt).toBe("keep this draft");
 
   screen.checkout("updated-checkout");
   await screen.render(true);
-  expect.soft(screen.events.filter((event) => event.startsWith("start:"))).toHaveLength(4);
-  expect.soft(screen.current.currentCheckoutBranchName).toBe("updated-checkout");
+  screen.expectNoGit();
+  expect(screen.current.workspaceCwd).toBe("/b");
+  expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.current.prompt).toBe("keep this draft");
   expect(screen.snapshot(draftKey).workspaceSelection).toEqual(chosenWorkspace);
 });
 
-it("does not persist a provisional workspace default after releasing inactive status", async () => {
+it("does not persist a provisional workspace default across idle and reconnect", async () => {
   using screen = setup();
+  screen.checkout("main", false);
   await screen.render(true);
-  await screen.emit("/a", "main", false);
   const draftKey = screen.current.draftKey!;
-  screen.clearWorkspace(draftKey);
-  mocks.writeSettings.mockClear();
   expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
+  mocks.writeSettings.mockClear();
   await screen.render(false);
   expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
   expect(mocks.writeSettings).not.toHaveBeenCalled();
   await screen.expireIdle();
-  screen.holdStatus();
+  screen.offline();
   await screen.render(true);
   expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  await screen.emit("/a", "main", false);
+  screen.reconnect();
+  await screen.render(true);
+  screen.expectNoGit();
+  expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
   expect(mocks.writeSettings).not.toHaveBeenCalled();
 });
 
-it("uses cached repository capability and branch defaults while offline", async () => {
-  using screen = setup();
-  screen.offline();
-  await screen.render(true);
-  expect(screen.current.currentCheckoutBranchName).toBeNull();
-  expect(screen.current.isGitRepoKnown).toBe(true);
-  expect(screen.current.workspaceMode).toBe("worktree");
-  expect(screen.current.selectedBranchName).toBe("main");
-  const draftKey = screen.current.draftKey!;
-  expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
-  await screen.render(false);
-  await screen.expireIdle();
-  await screen.render(true);
-  expect(screen.current.draftKey).toBe(draftKey);
-  expect(screen.current.selectedBranchName).toBe("main");
-});
+it.each([null, "/existing-checkout"])(
+  "keeps the local directory %s offline and on reconnect without cached Git defaults",
+  async (worktreePath) => {
+    using screen = setup();
+    screen.offline();
+    await screen.render(true);
+    screen.expectNoGit();
+    const draftKey = screen.current.draftKey!;
+    expect(screen.snapshot(draftKey).workspaceSelection).toBeUndefined();
+    const workspaceSelection =
+      worktreePath === null
+        ? undefined
+        : { mode: "local" as const, branch: "feature", worktreePath };
+    act(() => {
+      mocks.writeSettings(draftKey, {
+        modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        workspaceSelection,
+      });
+      screen.current.setPrompt("Keep this directory");
+    });
+    const checkDirectory = () => {
+      screen.expectNoGit();
+      expect(screen.current.draftKey).toBe(draftKey);
+      expect(screen.current.workspaceCwd).toBe(worktreePath ?? "/a");
+      expect(screen.snapshot(draftKey).workspaceSelection).toEqual(workspaceSelection);
+      expect(screen.current.buildPendingTaskMessage(metadata)).toMatchObject({
+        environmentId: "one",
+        text: "Keep this directory",
+        creation: {
+          projectId: "a",
+          projectCwd: "/a",
+          workspaceMode: "local",
+          branch: null,
+          worktreePath,
+        },
+      });
+    };
+    checkDirectory();
+    await screen.render(false);
+    await screen.expireIdle();
+    await screen.render(true);
+    checkDirectory();
+    screen.reconnect();
+    await screen.render(true);
+    checkDirectory();
+  },
+);
 
 const playbookPrompt = (machine: string) =>
   `Read [triage-playbook.md](/${machine}/triage-playbook.md) and follow it. `;

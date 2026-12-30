@@ -37,14 +37,15 @@ function setup(options: { readonly startTurnFails?: boolean } = {}) {
 }
 
 describe("resumeThread", () => {
-  it("continues the limited run before resuming its held queue", async () => {
+  it("binds queue release to completion instead of the start acknowledgement", async () => {
     const { calls, base } = setup();
     const result = await resumeThread({ ...base, resumableRunId: runId, queueHeld: true });
 
     expect(result._tag).toBe("Success");
-    expect(calls.map((call) => call.command)).toEqual(["startTurn", "resumeQueue"]);
+    expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
     expect(calls[0]?.input).toMatchObject({
       manualContinuationOfRunId: runId,
+      resumeQueueOnCompletion: true,
       dispatchMode: "start",
     });
   });
@@ -60,6 +61,7 @@ describe("resumeThread", () => {
   it("only continues the run when nothing is queued", async () => {
     const { calls, base } = setup();
     await resumeThread({ ...base, resumableRunId: runId, queueHeld: false });
+    expect(calls[0]?.input).toMatchObject({ resumeQueueOnCompletion: false });
 
     expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
   });

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../../components/ui/ErrorText";
 import {
   boundIssueTrackerScopes,
   issueTrackerBindInput,
@@ -23,7 +24,6 @@ import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
-import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
 import { Menu } from "../../../components/ui/Menu";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
@@ -89,7 +89,7 @@ function EnvironmentTrackers(props: {
   ]);
   if (trackers.length === 0) {
     return query.error ? (
-      <SettingsSection title={props.title} footer={query.error}>
+      <SettingsSection title={props.title} footer={query.error} footerError>
         <View className="p-4">
           <Button label={gt("Try again")} tone="secondary" onPress={query.refresh} />
         </View>
@@ -188,9 +188,9 @@ export function IssueTrackerCredentialForm(props: {
         editable={!locked}
       />
       {failure ? (
-        <Text selectable className="text-xs text-danger-foreground">
+        <ErrorText selectable className="text-xs text-danger-foreground">
           {failure}
-        </Text>
+        </ErrorText>
       ) : null}
       <View className="flex-row flex-wrap justify-end gap-2">
         {helpUrl ? (

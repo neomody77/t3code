@@ -1,3 +1,4 @@
+import { ErrorText } from "../../../components/ui/ErrorText";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -84,6 +85,7 @@ const RepositoryRow = memo(function RepositoryRow(props: {
       icon="folder"
       label={props.section.name}
       description={repositoryRowDescription(summary, status.error, resolve)}
+      descriptionError={summary === null && !!status.error}
       detail={
         summary?.isRepository && summary.pullRequest ? `#${summary.pullRequest.number}` : undefined
       }
@@ -110,9 +112,13 @@ function OtherRepositoryRows(props: {
   );
   if (folders.data === null) {
     return (
-      <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
+      <ErrorText
+        enabled={!!folders.error}
+        textRole="footnote"
+        className="px-4 py-3 text-foreground-muted"
+      >
         {folders.error ?? gt("Loading repositories…")}
-      </Text>
+      </ErrorText>
     );
   }
   const repositories =
@@ -199,7 +205,8 @@ export function ThreadRepositoryRows(props: {
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
+      Dialog.threadError(
+        threadRef.threadId,
         gt("Could not add {name}", { name: repository.name }),
         error instanceof Error ? error.message : String(error),
       );

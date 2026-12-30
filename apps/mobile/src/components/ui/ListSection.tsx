@@ -3,6 +3,10 @@ import type { ReactNode } from "react";
 import { Platform, View } from "react-native";
 
 import { AppText as Text } from "./AppText";
+import { ErrorText } from "./ErrorText";
+
+export const LIST_SECTION_RADIUS =
+  Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
 
 export function ListSection(props: {
   readonly title?: string;
@@ -10,7 +14,9 @@ export function ListSection(props: {
   readonly trailing?: ReactNode;
   readonly children: ReactNode;
   readonly footer?: string;
+  readonly footerError?: boolean;
 }) {
+  const Footer = props.footerError ? ErrorText : Text;
   return (
     <View className="gap-2">
       {props.title ? (
@@ -32,17 +38,14 @@ export function ListSection(props: {
       ) : null}
       <View
         className="overflow-hidden border-continuous bg-grouped-card"
-        style={{
-          borderRadius:
-            Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios,
-        }}
+        style={{ borderRadius: LIST_SECTION_RADIUS }}
       >
         {props.children}
       </View>
       {props.footer ? (
-        <Text textRole="footnote" className="px-4 text-foreground-muted">
+        <Footer textRole="footnote" className="px-4 text-foreground-muted">
           {props.footer}
-        </Text>
+        </Footer>
       ) : null}
     </View>
   );

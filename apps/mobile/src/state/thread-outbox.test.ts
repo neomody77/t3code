@@ -1,3 +1,4 @@
+import { installSendLogWriter } from "@t3tools/client-runtime/operations/sendLog";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentNotRegisteredError } from "@t3tools/client-runtime/connection";
 import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
@@ -557,6 +558,10 @@ describe("thread outbox", () => {
   });
 
   it("publishes an enqueued message before the durable write resolves", async () => {
+    const stages: string[] = [];
+    const dispose = installSendLogWriter(({ stage }) => {
+      stages.push(stage);
+    });
     const registry = AtomRegistry.make();
     let releaseWrite!: () => void;
     const writeBlocked = new Promise<void>((resolve) => {
@@ -580,8 +585,11 @@ describe("thread outbox", () => {
       "environment-1:thread-1": [message],
     });
 
+    expect(stages).toEqual(["intent"]);
     releaseWrite();
     await enqueueing;
+    dispose();
+    expect(stages).toEqual(["intent", "queued"]);
     expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({
       "environment-1:thread-1": [message],
     });
@@ -589,6 +597,10 @@ describe("thread outbox", () => {
   });
 
   it("rolls an enqueued message back out when the durable write fails", async () => {
+    const stages: string[] = [];
+    const dispose = installSendLogWriter(({ stage }) => {
+      stages.push(stage);
+    });
     const registry = AtomRegistry.make();
     const writeCause = new Error("disk full");
     const manager = createThreadOutboxManager({
@@ -616,6 +628,8 @@ describe("thread outbox", () => {
       }),
     );
     expect(registry.get(manager.queuedMessagesByThreadKeyAtom)).toEqual({});
+    dispose();
+    expect(stages).toEqual(["intent", "local_failed"]);
     registry.dispose();
   });
 
@@ -1278,14 +1292,31 @@ describe("thread outbox", () => {
         branch: "fork/feature",
         worktreePath: null,
         startFromOrigin: false,
-        pullRequestReference: "https://github.com/acme/repo/pull/123",
       },
     } satisfies QueuedThreadMessage;
-
-    expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(creationMessage))).toEqual(
-      creationMessage,
-    );
-    expect(isQueuedThreadCreationSendable(creationMessage)).toBe(true);
+    const legacy = {
+      ...creationMessage,
+      creation: {
+        ...creationMessage.creation,
+        pullRequestReference: "https://github.com/acme/repo/pull/123",
+      },
+    };
+    expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(legacy))).toEqual(legacy);
+    expect(isQueuedThreadCreationSendable(legacy)).toBe(false);
+    expect(isQueuedThreadCreationSendable(creationMessage)).toBe(false);
+    const localCreation = {
+      ...creationMessage,
+      creation: { ...creationMessage.creation, workspaceMode: "local", branch: null },
+    } satisfies QueuedThreadMessage;
+    expect(isQueuedThreadCreationSendable(localCreation)).toBe(true);
+    const branchOnly = { ...localCreation.creation, branch: "feature" };
+    expect(isQueuedThreadCreationSendable({ ...localCreation, creation: branchOnly })).toBe(false);
+    expect(
+      isQueuedThreadCreationSendable({
+        ...localCreation,
+        creation: { ...branchOnly, worktreePath: "/existing" },
+      }),
+    ).toBe(true);
     expect(
       isQueuedThreadCreationSendable({
         ...creationMessage,
@@ -1310,15 +1341,15 @@ describe("thread outbox", () => {
     expect(decodeQueuedThreadMessage(encodeQueuedThreadMessage(plainFolderCreation))).toEqual(
       plainFolderCreation,
     );
-    expect(isQueuedThreadCreationSendable(plainFolderCreation)).toBe(true);
-    expect(isQueuedThreadCreationSendable({ ...creationMessage, modelSelection: undefined })).toBe(
+    expect(isQueuedThreadCreationSendable(plainFolderCreation)).toBe(false);
+    expect(isQueuedThreadCreationSendable({ ...localCreation, modelSelection: undefined })).toBe(
       false,
     );
     expect(isQueuedThreadCreationSendable(base)).toBe(false);
-    expect(isQueuedThreadCreationSendable({ ...creationMessage, text: "  " })).toBe(false);
+    expect(isQueuedThreadCreationSendable({ ...localCreation, text: "  " })).toBe(false);
     expect(
       isQueuedThreadCreationSendable({
-        ...creationMessage,
+        ...localCreation,
         text: "",
         attachments: [
           {
@@ -1343,6 +1374,19 @@ describe("thread outbox", () => {
       shouldRetryThreadOutboxDelivery({
         _tag: "ConnectionTransientError",
         message: "temporarily unavailable",
+      }),
+    ).toBe(true);
+    expect(shouldRetryThreadOutboxDelivery(new Error("All fibers interrupted without error"))).toBe(
+      true,
+    );
+    expect(
+      shouldRetryThreadOutboxDelivery({
+        _tag: "AttachmentUploadError",
+        cause: {
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail: "Connection interrupted while uploading attachment.",
+        },
       }),
     ).toBe(true);
     expect(shouldRetryThreadOutboxDelivery(new Error("Thread no longer exists"))).toBe(false);

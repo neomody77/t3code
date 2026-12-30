@@ -3,10 +3,15 @@ import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+type RefreshRequest = {
+  readonly environmentId: string;
+  readonly input: { readonly refreshUsageLimits?: boolean };
+};
+
 const fixture = vi.hoisted(() => ({
   appState: "active",
   appStateListeners: new Set<() => void>(),
-  refreshed: [] as string[],
+  refreshed: [] as RefreshRequest[],
 }));
 
 vi.mock("react-native", () => ({
@@ -56,12 +61,8 @@ vi.mock("../state/server", () => ({
 }));
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  runAtomCommand: (
-    _registry: unknown,
-    _command: unknown,
-    input: { readonly environmentId: string },
-  ) => {
-    fixture.refreshed.push(input.environmentId);
+  runAtomCommand: (_registry: unknown, _command: unknown, input: RefreshRequest) => {
+    fixture.refreshed.push(input);
     return Promise.resolve();
   },
 }));
@@ -116,11 +117,15 @@ describe("installSubscriptionUsageRefresh", () => {
 
     fixture.appState = "active";
     for (const listener of fixture.appStateListeners) listener();
-    expect(fixture.refreshed).toEqual([connected, failed]);
+    const request = (environmentId: string) => ({
+      environmentId,
+      input: { refreshUsageLimits: true },
+    });
+    expect(fixture.refreshed).toEqual([request(connected), request(failed)]);
 
     // The refresh waits for the thread list, so it never competes with it on a cold start.
     registry.set(shellAtom(syncing), { status: "live", error: Option.none() });
-    expect(fixture.refreshed).toEqual([connected, failed, syncing]);
+    expect(fixture.refreshed).toEqual([request(connected), request(failed), request(syncing)]);
 
     dispose();
     expect(fixture.appStateListeners.size).toBe(0);

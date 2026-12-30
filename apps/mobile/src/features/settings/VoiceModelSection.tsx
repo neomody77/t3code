@@ -65,7 +65,7 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     try {
       await work();
     } catch (error) {
-      Dialog.alert(
+      Dialog.error(
         title,
         error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error),
       );

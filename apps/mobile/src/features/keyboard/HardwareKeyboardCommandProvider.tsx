@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -123,7 +124,7 @@ export function HardwareKeyboardCommandProvider({
     if (activeThreadRef !== null) {
       commands.add("files");
       commands.add("terminal");
-      commands.add("review");
+      if (builtinGitEnabled) commands.add("review");
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
     return [...commands];
@@ -152,6 +153,8 @@ export function HardwareKeyboardCommandProvider({
                 }
               : {
                   phase: "error",
+                  threadId:
+                    copyTarget.kind === "thread" ? (activeThreadRef?.threadId ?? null) : null,
                   label: copyTarget.failureTitle,
                   description: m(msg("Try again.")),
                 },
@@ -184,11 +187,11 @@ export function HardwareKeyboardCommandProvider({
       if (command === "terminal" && !/\/terminal(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadTerminal", thread);
       }
-      if (command === "review" && !/\/review(?:\/|$)/.test(pathname)) {
+      if (builtinGitEnabled && command === "review" && !/\/review(?:\/|$)/.test(pathname)) {
         navigation.navigate("ThreadReview", thread);
       }
     },
-    [copyTarget, navigation, pathname, showCopyFeedback],
+    [activeThreadRef, copyTarget, navigation, pathname, showCopyFeedback],
   );
 
   const palette = useMemo(

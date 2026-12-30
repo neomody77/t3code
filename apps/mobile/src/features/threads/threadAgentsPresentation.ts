@@ -91,12 +91,13 @@ function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
   return "stopped";
 }
 
-function rowStatusLabel(
+export function rowStatusLabel(
   status: OrchestrationV2Subagent["status"],
   resolve: MessageResolver,
 ): string {
   switch (status) {
     case "pending":
+      return resolve(msg("Pending", { $context: "agent status" }));
     case "running":
       return resolve(msg("Working", { $context: "agent status" }));
     case "waiting":
@@ -251,6 +252,8 @@ export function resolveSubagentStopTarget(
     | "runId"
     | "nativeTaskRef"
     | "workflow"
+    | "remoteChild"
+    | "canStop"
   >,
 ) {
   if (!isActiveSubagentStatus(subagent.status)) return null;
@@ -261,6 +264,18 @@ export function resolveSubagentStopTarget(
       Boolean(subagent.nativeTaskRef?.nativeId)
       ? {
           kind: "workflow" as const,
+          input: { threadId: subagent.threadId, subagentId: subagent.id },
+        }
+      : null;
+  }
+  if (
+    subagent.origin === "provider_native" &&
+    subagent.childThreadId === null &&
+    subagent.remoteChild === undefined
+  ) {
+    return subagent.canStop === true && subagent.status === "running" && subagent.runId !== null
+      ? {
+          kind: "subagent" as const,
           input: { threadId: subagent.threadId, subagentId: subagent.id },
         }
       : null;

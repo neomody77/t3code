@@ -16,6 +16,7 @@ import { msg } from "gt-react-native";
 import * as Schema from "effect/Schema";
 
 import { m } from "../../i18n/messages";
+import { upstreamServerUpdatesEnabled } from "../../lib/coreWorkbench";
 
 export function canMaintainEnvironment(session: AuthSessionState | null, connected: boolean) {
   return (
@@ -29,6 +30,7 @@ export function supportsEnvironmentUpdate(
   capabilities: Pick<ExecutionEnvironmentCapabilities, "serverSelfUpdate" | "desktopAppUpdate">,
 ) {
   return (
+    upstreamServerUpdatesEnabled &&
     capabilities.serverSelfUpdate !== undefined &&
     (capabilities.serverSelfUpdate !== "desktop-managed" || capabilities.desktopAppUpdate === true)
   );
@@ -67,6 +69,7 @@ async function fetchReleases(url: string, accept: string, signal: AbortSignal) {
 }
 
 export async function findEnvironmentUpdate(currentVersion: string, signal: AbortSignal) {
+  if (!upstreamServerUpdatesEnabled) return null;
   const channel = cliReleaseChannelOf(currentVersion);
   // Public release pages avoid the anonymous API quota shared by devices on the same network.
   const response = await fetchReleases(

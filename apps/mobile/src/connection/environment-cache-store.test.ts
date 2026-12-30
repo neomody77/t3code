@@ -291,6 +291,20 @@ function makeDatabase() {
 }
 
 describe("mobile SQLite environment cache store", () => {
+  it.effect("retains queued promotion identities across stores until environment removal", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const open = make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const first = yield* open;
+      yield* first.queuedPromotions!.save(ENVIRONMENT_ID, "identity");
+      const second = yield* open;
+      expect(yield* second.queuedPromotions!.load(ENVIRONMENT_ID)).toEqual(Option.some("identity"));
+      yield* second.clear(ENVIRONMENT_ID);
+      expect(yield* second.queuedPromotions!.load(ENVIRONMENT_ID)).toEqual(Option.none());
+    }),
+  );
   it.effect("loads a V5 record and migrates to V6 on the next save without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();

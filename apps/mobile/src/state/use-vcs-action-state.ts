@@ -93,6 +93,7 @@ export function dismissGitActionResult(threadRef: ScopedThreadRef | null): void 
 export type GitActionProgressPhase = "idle" | "running" | "success" | "error";
 
 export interface GitActionProgress {
+  readonly threadId?: string | null;
   readonly phase: GitActionProgressPhase;
   readonly label: string | null;
   readonly description: string | null;
@@ -167,6 +168,7 @@ export function useGitActionProgress(
   if (result) {
     return {
       phase: result.type,
+      threadId: threadRef?.threadId ?? null,
       label: result.title,
       description: result.description ?? null,
       prUrl: result.prUrl,

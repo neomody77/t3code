@@ -1,3 +1,4 @@
+import { builtinGitEnabled } from "../../lib/coreWorkbench";
 import type { EnvironmentId, ThreadId, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 import { useState } from "react";
@@ -16,7 +17,8 @@ export function useWorktreeSetup(input: {
   const [held, setHeld] = useState<{ key: string; snapshot: WorktreeSetupSnapshot } | null>(null);
   const live = held?.key === key ? held.snapshot : null;
   const query = useEnvironmentQuery(
-    input.environmentId &&
+    builtinGitEnabled &&
+      input.environmentId &&
       input.threadId &&
       (live?.phase === "running" || (!live && input.preparing))
       ? vcsEnvironment.worktreeSetup({

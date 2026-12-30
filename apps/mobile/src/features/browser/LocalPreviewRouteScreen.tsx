@@ -66,7 +66,7 @@ export function LocalPreviewScreen(props: {
     const normalized = normalizedOrNull(value);
     const next = normalized === null ? null : forDevice(normalized);
     if (next === null) {
-      Dialog.alert(m(msg("Could not open this address")), m(msg("Enter an http or https URL.")));
+      Dialog.error(m(msg("Could not open this address")), m(msg("Enter an http or https URL.")));
       return;
     }
     setFailed(false);
@@ -136,6 +136,7 @@ export function LocalPreviewScreen(props: {
               >
                 <View className="w-full max-w-md">
                   <EmptyState
+                    error={true}
                     variant="plain"
                     title={gt("{environment} doesn't share its localhost", {
                       environment: environmentLabel,
@@ -153,6 +154,7 @@ export function LocalPreviewScreen(props: {
               >
                 <View className="w-full max-w-md">
                   <EmptyState
+                    error={true}
                     variant="plain"
                     title={gt("This device can't open localhost pages")}
                     detail={gt("{reason} You can still use the streamed browser for this tab.", {
@@ -169,6 +171,7 @@ export function LocalPreviewScreen(props: {
               >
                 <View className="w-full max-w-md">
                   <EmptyState
+                    error={true}
                     variant="plain"
                     title={
                       outdated

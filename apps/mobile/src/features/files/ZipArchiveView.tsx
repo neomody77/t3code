@@ -389,6 +389,7 @@ function ZipArchiveFailure(props: {
   return (
     <View className="flex-1 items-center justify-center bg-sheet px-6">
       <EmptyState
+        error={true}
         variant="plain"
         title={resolveMessage(props.failure.title)}
         detail={resolveMessage(props.failure.detail)}
@@ -722,7 +723,7 @@ function ZipEntryView(props: {
       (cause: unknown) => {
         if (controller.signal.aborted) return;
         setBusy(null);
-        Dialog.alert(
+        Dialog.error(
           kind === "save" ? m(msg("Could not save file")) : m(msg("Could not add file to chat")),
           errorMessage(cause, m(msg("Please try again."))),
         );
@@ -807,6 +808,7 @@ function ZipEntryView(props: {
       {content.status === "failed" ? (
         <ScrollView contentContainerClassName="flex-grow items-center justify-center px-6">
           <EmptyState
+            error={true}
             variant="plain"
             title={
               content.reason === "tooBig" ? gt("Too big to preview") : gt("Couldn't read this file")
@@ -832,6 +834,7 @@ function ZipEntryView(props: {
         // Closing the viewer stays here so Save and Add to chat remain reachable.
         <View className="flex-1 items-center justify-center bg-sheet px-6">
           <EmptyState
+            error={!!viewerError}
             title={viewerError ? gt("No preview for this file") : entry.name}
             detail={viewerError ?? gt("Open it in the file viewer, save it, or add it to chat.")}
             actionLabel={gt("Open in file viewer")}

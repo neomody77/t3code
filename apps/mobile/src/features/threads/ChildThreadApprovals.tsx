@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
@@ -53,13 +54,14 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
         }}
       />
       {error !== null ? (
-        <AppText
+        <ErrorText
+          threadId={entry.thread.threadId}
           accessibilityRole="alert"
           accessibilityLiveRegion="polite"
           className="font-sans text-sm text-danger-foreground"
         >
           {error}
-        </AppText>
+        </ErrorText>
       ) : null}
     </View>
   );

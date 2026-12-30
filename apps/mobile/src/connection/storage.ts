@@ -22,6 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as CatalogStore from "./catalog-store";
+import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
+import { tailcatAddressKey } from "./tailcat-gateway";
 
 function targetPersistenceError(
   operation:
@@ -42,6 +44,27 @@ function targetPersistenceError(
 export const layer = Layer.effectContext(
   Effect.gen(function* () {
     const catalog = yield* CatalogStore.make();
+    const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
+    const withRemovedTailcatAddresses = Effect.fn(
+      "mobile.connectionStorage.withRemovedTailcatAddresses",
+    )(function* <A, E, R>(
+      environmentId: string,
+      operation: Effect.Effect<A, E, R>,
+      keptIds: ReadonlyArray<string> = [],
+    ) {
+      const document = yield* catalog.read;
+      const dropped = document.profiles.filter(
+        (profile) =>
+          profile._tag === "TailcatConnectionProfile" &&
+          profile.environmentId === environmentId &&
+          !keptIds.includes(profile.connectionId),
+      );
+      const result = yield* operation;
+      yield* Effect.forEach(dropped, (profile) =>
+        secureStorage.removeItem(tailcatAddressKey(profile.connectionId)).pipe(Effect.ignore),
+      );
+      return result;
+    });
     const githubRoutingPermissions = yield* makePullRequestRoutingPermissions({
       read: catalog.read.pipe(Effect.map((document) => document.githubRoutingPermissions ?? [])),
       write: (githubRoutingPermissions) =>
@@ -67,16 +90,19 @@ export const layer = Layer.effectContext(
       ),
       setRoutes: Effect.fn("Persistence.ConnectionRegistrationStore.setRoutes")(
         (environmentId, routes) =>
-          catalog
-            .update((document) => setRoutesInCatalog(document, environmentId, routes))
-            .pipe(
-              Effect.mapError((error) => targetPersistenceError("set-connection-routes", error)),
-            ),
+          withRemovedTailcatAddresses(
+            environmentId,
+            catalog.update((document) => setRoutesInCatalog(document, environmentId, routes)),
+            routes.flatMap((route) => ("connectionId" in route ? [route.connectionId] : [])),
+          ).pipe(
+            Effect.mapError((error) => targetPersistenceError("set-connection-routes", error)),
+          ),
       ),
       remove: Effect.fn("Persistence.ConnectionRegistrationStore.remove")((environmentId) =>
-        catalog
-          .update((document) => removeConnectionFromCatalog(document, environmentId))
-          .pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),
+        withRemovedTailcatAddresses(
+          environmentId,
+          catalog.update((document) => removeConnectionFromCatalog(document, environmentId)),
+        ).pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),
       ),
       setEnabled: Effect.fn("Persistence.ConnectionRegistrationStore.setEnabled")(
         (environmentId, enabled) =>
@@ -102,14 +128,20 @@ export const layer = Layer.effectContext(
           profiles: replaceCatalogValue(document.profiles, (value) => value.connectionId, profile),
         })),
       remove: (connectionId) =>
-        catalog.update((document) => ({
-          ...document,
-          profiles: removeCatalogValue(
-            document.profiles,
-            (value) => value.connectionId,
-            connectionId,
+        catalog
+          .update((document) => ({
+            ...document,
+            profiles: removeCatalogValue(
+              document.profiles,
+              (value) => value.connectionId,
+              connectionId,
+            ),
+          }))
+          .pipe(
+            Effect.tap(() =>
+              secureStorage.removeItem(tailcatAddressKey(connectionId)).pipe(Effect.ignore),
+            ),
           ),
-        })),
     });
     const credentialStore = CredentialStore.make({
       get: (connectionId) =>

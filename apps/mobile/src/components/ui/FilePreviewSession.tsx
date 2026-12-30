@@ -106,6 +106,7 @@ function ResolvedFilePreview(
     readonly source: FilePreviewSource;
     readonly onRequestClose: () => void;
     readonly onOpenError?: (error: unknown) => void;
+    readonly onCropImage?: FilePreviewModalProps["onCropImage"];
     readonly onPresent: (isFinished: () => boolean) => void;
   },
 ) {
@@ -121,7 +122,7 @@ function ResolvedFilePreview(
   );
   const onResolutionError = useEffectEvent((error: PreviewResolutionError) => {
     if (props.onOpenError) props.onOpenError(error.cause);
-    else Dialog.alert(gt("Could not open preview"), error.fallbackMessage);
+    else Dialog.error(gt("Could not open preview"), error.fallbackMessage);
     props.onRequestClose();
   });
   // Resolves once per presentation and holds local file leases until it closes.
@@ -175,6 +176,7 @@ function ResolvedFilePreview(
         onRequestClose={props.onRequestClose}
         onPresent={props.onPresent}
         {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
+        {...(props.onCropImage ? { onCropImage: props.onCropImage } : {})}
       />
     );
   }
@@ -182,7 +184,7 @@ function ResolvedFilePreview(
   if (!uri) return null;
   const onOpenError = (error: unknown) => {
     if (props.onOpenError) return props.onOpenError(error);
-    Dialog.alert(gt("Could not open preview"), nativeViewerErrorMessage(error), [
+    Dialog.error(gt("Could not open preview"), nativeViewerErrorMessage(error), [
       { text: gt("Cancel"), style: "cancel" },
       ...(selected.kind === "document"
         ? [
@@ -200,7 +202,7 @@ function ResolvedFilePreview(
                   ? shareLocalAttachment({ ...input, uri })
                   : downloadAndShareAttachment({ ...input, url: uri });
                 void sharing.catch(() =>
-                  Dialog.alert(gt("Could not share file"), gt("Please try again.")),
+                  Dialog.error(gt("Could not share file"), gt("Please try again.")),
                 );
               },
             },
@@ -272,6 +274,7 @@ export function FilePreviewSession(props: FilePreviewModalProps & FilePreviewSes
       onRequestClose={props.onRequestClose}
       progressiveGallery={props.progressiveGallery}
       Viewer={props.Viewer}
+      {...(props.onCropImage ? { onCropImage: props.onCropImage } : {})}
       onPresent={onPresent}
       {...(props.onOpenError ? { onOpenError: props.onOpenError } : {})}
     />

@@ -119,10 +119,10 @@ export function QuestionAttachments(props: {
           ...(error ? [error] : []),
           ...(rejected > 0 ? [gt("Too many attachments.")] : []),
         ];
-        if (problems.length) Dialog.alert(gt("Could not paste image"), problems.join("\n\n"));
+        if (problems.length) Dialog.error(gt("Could not paste image"), problems.join("\n\n"));
       })
       .catch((error) =>
-        Dialog.alert(
+        Dialog.error(
           gt("Could not paste image"),
           errorDisplayMessage(error, m) ?? gt("Try again."),
         ),
@@ -151,11 +151,11 @@ export function QuestionAttachments(props: {
         append: (attachments) => append(key, attachments),
       });
       if (result.error || result.rejected > 0)
-        Dialog.alert(gt("Could not attach file"), result.error ?? gt("Too many attachments."));
+        Dialog.error(gt("Could not attach file"), result.error ?? gt("Too many attachments."));
     });
     if (AsyncResult.isFailure(picked)) {
       const error = squashAtomCommandFailure(picked);
-      Dialog.alert(gt("Could not attach file"), errorDisplayMessage(error, m) ?? gt("Try again."));
+      Dialog.error(gt("Could not attach file"), errorDisplayMessage(error, m) ?? gt("Try again."));
     }
   };
   return (

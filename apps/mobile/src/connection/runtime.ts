@@ -14,6 +14,8 @@ import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
 import * as ConnectionPlatform from "./platform";
+import { commandSent, transportDebugEnabled } from "./transport-debug";
+import { layerTransportDebug } from "./transport-debug-layer";
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -37,6 +39,7 @@ type ConnectionLayerSource =
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
+      ...(transportDebugEnabled ? { onCommandSent: commandSent } : {}),
       usageLimitSources: true,
       usageLimitsCommand: true,
       providerCatalogsOnDemand: true,
@@ -53,7 +56,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   ),
 );
 
-const layerConnection = BackgroundActivity.layerReporter.pipe(
+const layerConnection = Layer.merge(BackgroundActivity.layerReporter, layerTransportDebug).pipe(
   Layer.provideMerge(layerProvidedClientConnection),
 );
 

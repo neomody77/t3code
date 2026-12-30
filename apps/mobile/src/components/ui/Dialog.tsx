@@ -3,11 +3,20 @@ import { Alert } from "react-native";
 
 import { m } from "../../i18n/messages";
 import type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
+import { presentErrorAlert } from "./errorCopy";
 
 export type { ConfirmDialogRequest, TextInputDialogRequest } from "./Dialog.types";
 
 export function alert(...args: Parameters<typeof Alert.alert>): void {
   Alert.alert(...args);
+}
+
+export function threadError(threadId: string | null, title: string, message?: string | null): void {
+  presentErrorAlert(alert, title, message, undefined, undefined, threadId);
+}
+
+export function error(...args: Parameters<typeof Alert.alert>): void {
+  presentErrorAlert(alert, ...args);
 }
 
 export function confirm(request: ConfirmDialogRequest): void {

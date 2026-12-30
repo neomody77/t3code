@@ -56,6 +56,7 @@ describe("project thread title", () => {
     } satisfies ProjectThreadStartTurnSpec;
     const input = buildProjectThreadStartTurnInput(spec);
 
+    expect(input.resendAfterSocketLoss).toBe(false);
     expect(input.titleSeed).toBe(title);
     expect(input.bootstrap.createThread.title).toBe(input.titleSeed);
     expect(input.message.attachments).toEqual(uploadedAttachments);
@@ -71,7 +72,7 @@ describe("project thread title", () => {
     expect(relaunched.message.attachments).toEqual(uploadedAttachments);
   });
 
-  it("starts a worktree of a plain project folder from each repository's default branch", () => {
+  it("ignores legacy worktree preparation while preserving an explicit folder", () => {
     const input = buildProjectThreadStartTurnInput({
       projectId: ProjectId.make("project"),
       projectCwd: "/workspace",
@@ -86,18 +87,15 @@ describe("project thread title", () => {
       interactionMode: "default",
       workspaceMode: "worktree",
       branch: null,
-      worktreePath: null,
+      worktreePath: "/workspace/existing-checkout/subdir",
       startFromOrigin: false,
       worktreeRepositories: ["/workspace/api"],
       worktreeBranchName: "t3/new",
     });
 
-    expect(input.bootstrap.prepareWorktree).toEqual({
-      projectCwd: "/workspace",
-      baseBranch: "HEAD",
-      branch: "t3/new",
-      repositories: [{ path: "/workspace/api" }],
-    });
+    expect(input.bootstrap).not.toHaveProperty("prepareWorktree");
+    expect(input.bootstrap.createThread.worktreePath).toBe("/workspace/existing-checkout/subdir");
+    expect(input.bootstrap.createThread.branch).toBeNull();
   });
 
   it("shortens a long prompt without splitting an emoji", () => {

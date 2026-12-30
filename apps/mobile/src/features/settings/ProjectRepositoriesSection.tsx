@@ -92,7 +92,7 @@ export function ProjectRepositoriesSection(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        Dialog.alert(
+        Dialog.error(
           gt("Failed to update repositories"),
           error instanceof Error ? error.message : gt("An error occurred."),
         );
@@ -116,7 +116,7 @@ export function ProjectRepositoriesSection(props: {
   const add = (folder: ProjectTrackedFolder) => {
     const next = appendTrackedFolders(added, [folder]);
     if (next === null) {
-      Dialog.alert(
+      Dialog.error(
         gt("Too many folders"),
         gt("A project can cover up to {max} folders.", { max: PROJECT_TRACKED_FOLDERS_MAX }),
       );

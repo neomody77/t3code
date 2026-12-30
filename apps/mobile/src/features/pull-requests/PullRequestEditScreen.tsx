@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -192,9 +193,9 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         <Text className="text-xs text-foreground-muted">{readOnlyReason}</Text>
       ) : null}
       {error || detail.error ? (
-        <Text selectable className="text-sm text-danger-foreground">
+        <ErrorText selectable className="text-sm text-danger-foreground">
           {error ?? detail.error}
-        </Text>
+        </ErrorText>
       ) : null}
     </PullRequestSheetContent>
   );

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -147,7 +148,7 @@ export function DevicePreviewScreen({
       },
     }).finally(() => setShuttingDown(false));
     if (result._tag === "Failure") {
-      Dialog.alert(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
+      Dialog.error(m(msg("Could not shut down device")), String(Cause.squash(result.cause)));
     }
   };
 
@@ -182,7 +183,10 @@ export function DevicePreviewScreen({
       title: gt("Device tool versions"),
       icon: "info.circle",
       onPress: () =>
-        Dialog.alert(
+        (state.data?.hosts.find((host) => host.id === preview?.session.hostId)
+          ?.toolInspectionError || state.data?.hostStatuses[preview?.session.hostId ?? ""]?.detail
+          ? Dialog.error
+          : Dialog.alert)(
           m(msg("Device tool versions")),
           m(deviceToolUpdateOwnership) +
             "\n\n" +
@@ -298,9 +302,9 @@ export function DevicePreviewScreen({
         <View className="flex-1 items-center justify-center gap-4 px-6">
           {state.error ? (
             <>
-              <AppText selectable className="text-center text-sm text-foreground-muted">
+              <ErrorText selectable className="text-center text-sm text-foreground-muted">
                 {state.error}
-              </AppText>
+              </ErrorText>
               <View className="items-center">
                 <Button label={gt("Retry")} tone="secondary" onPress={state.refresh} />
               </View>
@@ -432,9 +436,9 @@ function OpenDevicePreview({
     <View className="flex-1 items-center justify-center gap-4 px-6">
       {error ? (
         <>
-          <AppText selectable className="text-center text-sm text-foreground-muted">
+          <ErrorText selectable className="text-center text-sm text-foreground-muted">
             {error}
-          </AppText>
+          </ErrorText>
           <View className="items-center">
             <Button label={gt("Retry")} tone="secondary" onPress={refresh} />
           </View>

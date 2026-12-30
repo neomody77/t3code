@@ -14,8 +14,10 @@ import { withThreadDismissal } from "./thread-dismissal";
 import * as Dialog from "../../components/ui/Dialog";
 import { m } from "../../i18n/messages";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { downloadWorkspaceFile } from "../../lib/workspaceFileDownload";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
+import { refreshAssetUrl } from "../../state/assets";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
@@ -28,6 +30,7 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { queuedThreadKeysAtom } from "../../state/use-thread-outbox";
+import { threadLabelsTargetAtom } from "../../state/thread-labels";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   beginPendingThreadOrder,
@@ -88,7 +91,7 @@ function actionFailureTitle(action: ThreadListAction): string {
 
 function checkThreadOperationPermission(thread: EnvironmentThreadShell, title: string): boolean {
   if (readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return true;
-  Dialog.alert(title, m(msg("This connection cannot change threads.")));
+  Dialog.threadError(thread.id, title, m(msg("This connection cannot change threads.")));
   return false;
 }
 
@@ -136,7 +139,8 @@ function useThreadActionExecutor(
         (action === "settle" || action === "unsettle") &&
         !environmentConfigLoaded(thread.environmentId)
       ) {
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           actionFailureTitle(action),
           m(
             msg(
@@ -147,7 +151,8 @@ function useThreadActionExecutor(
         return false;
       }
       if (action === "archive" && !threadCanArchive(thread.runtime)) {
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           actionFailureTitle(action),
           m(msg("This thread is working. Interrupt it first, then try again.")),
         );
@@ -184,7 +189,11 @@ function useThreadActionExecutor(
         (result) => result._tag === "Success",
       );
       if (result._tag === "Failure") {
-        Dialog.alert(actionFailureTitle(action), actionFailureMessage(action, result.cause));
+        Dialog.threadError(
+          thread.id,
+          actionFailureTitle(action),
+          actionFailureMessage(action, result.cause),
+        );
         return false;
       }
       if (action === "archive" || action === "delete") {
@@ -245,6 +254,13 @@ export function useThreadListActions(): {
     direction: ThreadMoveDestination,
   ) => Promise<boolean>;
   readonly renameThread: (thread: EnvironmentThreadShell) => void;
+  readonly editThreadLabels: (thread: EnvironmentThreadShell) => void;
+  readonly toggleThreadLabel: (
+    thread: EnvironmentThreadShell,
+    tag: string,
+    tagged: boolean,
+  ) => Promise<boolean>;
+  readonly exportThread: (thread: EnvironmentThreadShell) => Promise<void>;
   readonly regenerateThreadTitle: (thread: EnvironmentThreadShell) => Promise<boolean>;
 } {
   const executeAction = useThreadActionExecutor();
@@ -252,6 +268,7 @@ export function useThreadListActions(): {
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
+  const setTagMutation = useAtomCommand(threadEnvironment.setTag, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
@@ -306,7 +323,8 @@ export function useThreadListActions(): {
                   });
                   if (result._tag === "Failure") {
                     const error = Cause.squash(result.cause);
-                    Dialog.alert(
+                    Dialog.threadError(
+                      thread.id,
                       m(msg("Could not restore snooze")),
                       error instanceof Error
                         ? (errorDisplayMessage(error, m) ?? error.message)
@@ -321,7 +339,8 @@ export function useThreadListActions(): {
             (result) => result,
           );
         } catch (error) {
-          Dialog.alert(
+          Dialog.threadError(
+            thread.id,
             m(msg("Could not undo thread action")),
             error instanceof Error
               ? (errorDisplayMessage(error, m) ?? error.message)
@@ -354,7 +373,8 @@ export function useThreadListActions(): {
     snoozeInFlightThreadKeys.current.add(key);
     const succeeded = await (async () => {
       if (!environmentConfigLoaded(thread.environmentId)) {
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not snooze thread")),
           m(
             msg(
@@ -365,7 +385,8 @@ export function useThreadListActions(): {
         return false;
       }
       if (!canSnooze(thread, { now: new Date().toISOString() })) {
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not snooze thread")),
           thread.hasPendingApprovals || thread.pendingSubagentRequest != null
             ? m(
@@ -395,7 +416,8 @@ export function useThreadListActions(): {
       if (result._tag === "Failure") {
         claim.finish();
         const error = Cause.squash(result.cause);
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not snooze thread")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
             ? (errorDisplayMessage(error, m) ?? error.message)
@@ -418,7 +440,8 @@ export function useThreadListActions(): {
     snoozeInFlightThreadKeys.current.add(key);
     const succeeded = await (async () => {
       if (!environmentConfigLoaded(thread.environmentId)) {
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not wake thread")),
           m(
             msg(
@@ -442,7 +465,8 @@ export function useThreadListActions(): {
       );
       if (result._tag === "Failure") {
         const error = Cause.squash(result.cause);
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not wake thread")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
             ? (errorDisplayMessage(error, m) ?? error.message)
@@ -462,7 +486,8 @@ export function useThreadListActions(): {
   const pinThread = async (thread: EnvironmentThreadShell, restoreOrderKey?: string) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not pin thread")))) return false;
     if (!environmentConfigLoaded(thread.environmentId)) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not pin thread")),
         m(
           msg(
@@ -495,7 +520,8 @@ export function useThreadListActions(): {
     );
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not pin thread")),
         error instanceof Error && errorDisplayMessage(error, m) !== null
           ? (errorDisplayMessage(error, m) ?? error.message)
@@ -508,7 +534,8 @@ export function useThreadListActions(): {
   const unpinThread = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(thread, m(msg("Could not unpin thread")))) return false;
     if (!environmentConfigLoaded(thread.environmentId)) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not unpin thread")),
         m(
           msg(
@@ -533,7 +560,8 @@ export function useThreadListActions(): {
     if (result._tag === "Failure") {
       claim.finish();
       const error = Cause.squash(result.cause);
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not unpin thread")),
         error instanceof Error && errorDisplayMessage(error, m) !== null
           ? (errorDisplayMessage(error, m) ?? error.message)
@@ -546,7 +574,8 @@ export function useThreadListActions(): {
   };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
     if (!environmentSupportsAutoSettleOptOut(thread.environmentId)) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not update auto-settle")),
         m(
           msg(
@@ -563,7 +592,8 @@ export function useThreadListActions(): {
     });
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not update auto-settle")),
         error instanceof Error && errorDisplayMessage(error, m) !== null
           ? (errorDisplayMessage(error, m) ?? error.message)
@@ -580,7 +610,8 @@ export function useThreadListActions(): {
       return false;
     }
     if (!environmentConfigLoaded(thread.environmentId)) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not regenerate title")),
         m(
           msg(
@@ -600,7 +631,8 @@ export function useThreadListActions(): {
       });
       if (result._tag === "Failure") {
         const error = Cause.squash(result.cause);
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not regenerate title")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
             ? (errorDisplayMessage(error, m) ?? error.message)
@@ -609,7 +641,8 @@ export function useThreadListActions(): {
         return false;
       }
       if (result.value?.status === "failed") {
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not regenerate title")),
           result.value.message ?? m(msg("The thread title could not be regenerated.")),
         );
@@ -624,7 +657,11 @@ export function useThreadListActions(): {
     const commit = (title: string) => {
       const resolution = resolveThreadTitleRename({ title, originalTitle: thread.title });
       if (resolution.action === "reject-empty") {
-        Dialog.alert(m(msg("Could not rename thread")), m(msg("Thread title cannot be empty.")));
+        Dialog.threadError(
+          thread.id,
+          m(msg("Could not rename thread")),
+          m(msg("Thread title cannot be empty.")),
+        );
         return;
       }
       if (resolution.action === "noop") return;
@@ -635,7 +672,8 @@ export function useThreadListActions(): {
       }).then((result) => {
         if (result._tag === "Success") return;
         const error = Cause.squash(result.cause);
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           m(msg("Could not rename thread")),
           error instanceof Error && errorDisplayMessage(error, m) !== null
             ? (errorDisplayMessage(error, m) ?? error.message)
@@ -690,7 +728,8 @@ export function useThreadListActions(): {
     if (!connectedEnvironmentIds.has(thread.environmentId)) return false;
 
     if (!configs.has(thread.environmentId)) {
-      Dialog.alert(
+      Dialog.threadError(
+        thread.id,
         m(msg("Could not move thread")),
         m(
           msg(
@@ -758,7 +797,11 @@ export function useThreadListActions(): {
             input: { threadId: thread.id, ...(orderKey === undefined ? {} : { orderKey }) },
           });
           if (result._tag === "Failure") {
-            Dialog.alert(m(msg("Could not pin thread")), String(Cause.squash(result.cause)));
+            Dialog.threadError(
+              thread.id,
+              m(msg("Could not pin thread")),
+              String(Cause.squash(result.cause)),
+            );
             return false;
           }
         } else {
@@ -786,7 +829,8 @@ export function useThreadListActions(): {
         });
         if (result._tag === "Failure") {
           const error = Cause.squash(result.cause);
-          Dialog.alert(
+          Dialog.threadError(
+            target.id,
             m(msg("Could not move thread")),
             error instanceof Error && errorDisplayMessage(error, m) !== null
               ? (errorDisplayMessage(error, m) ?? error.message)
@@ -806,6 +850,79 @@ export function useThreadListActions(): {
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
     confirmThreadDeletion(executeAction, thread);
 
+  const toggleThreadLabel = async (
+    thread: EnvironmentThreadShell,
+    tag: string,
+    tagged: boolean,
+  ): Promise<boolean> => {
+    const target = liveThread(thread);
+    if (!checkThreadOperationPermission(target, m(msg("Could not update labels")))) return false;
+    const result = await setTagMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.id, tag, tagged },
+    });
+    if (result._tag === "Failure") {
+      const error = Cause.squash(result.cause);
+      Dialog.threadError(
+        target.id,
+        m(msg("Could not update labels")),
+        error instanceof Error && errorDisplayMessage(error, m) !== null
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : m(msg("Could not update labels. Try again.")),
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const exportThread = async (thread: EnvironmentThreadShell): Promise<void> => {
+    const target = liveThread(thread);
+    const controller = new AbortController();
+    const fallbackName = `thread-${target.id.slice(0, 8)}.zip`;
+    try {
+      const url = await refreshAssetUrl(
+        target.environmentId,
+        { _tag: "thread-export", threadId: target.id },
+        controller.signal,
+      );
+      if (!url) {
+        Dialog.threadError(
+          target.id,
+          m(msg("Could not export thread")),
+          m(msg("The environment is not connected.")),
+        );
+        return;
+      }
+      let name = fallbackName;
+      try {
+        const segment = new URL(url).pathname.split("/").pop();
+        if (segment) {
+          const decoded = decodeURIComponent(segment).trim();
+          if (decoded) name = decoded;
+        }
+      } catch {
+        name = fallbackName;
+      }
+      const result = await downloadWorkspaceFile({
+        url,
+        name,
+        mimeType: "application/zip",
+        signal: controller.signal,
+      });
+      if (result === "saved") {
+        Dialog.alert(m(msg("Exported {fileName}", { fileName: name })));
+      }
+    } catch (error) {
+      Dialog.threadError(
+        target.id,
+        m(msg("Could not export thread")),
+        error instanceof Error && errorDisplayMessage(error, m) !== null
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : m(msg("Could not export thread. Try again.")),
+      );
+    }
+  };
+
   // `moveThread` looks up its own row, and refuses while a list holds older rows.
   return {
     archiveThread: (thread) => archiveThread(liveThread(thread)),
@@ -819,6 +936,14 @@ export function useThreadListActions(): {
     setThreadAutoSettle: (thread, enabled) => setThreadAutoSettle(liveThread(thread), enabled),
     moveThread,
     renameThread: (thread) => renameThread(liveThread(thread)),
+    editThreadLabels: (thread) => {
+      appAtomRegistry.set(threadLabelsTargetAtom, {
+        environmentId: thread.environmentId,
+        id: thread.id,
+      });
+    },
+    toggleThreadLabel,
+    exportThread,
     regenerateThreadTitle: (thread) => regenerateThreadTitle(liveThread(thread)),
   };
 }

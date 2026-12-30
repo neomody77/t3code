@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
@@ -134,12 +135,14 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
         <T>Saved comments are private until you submit your review.</T>
       </Text>
       {stale ? (
-        <Text className="text-sm text-danger-foreground">
-          <T>The branch changed. Return to the current diff and select the line again.</T>
-        </Text>
+        <ErrorText className="text-sm text-danger-foreground">
+          {gt("The branch changed. Return to the current diff and select the line again.")}
+        </ErrorText>
       ) : null}
       {store.error || detail.error ? (
-        <Text className="text-sm text-danger-foreground">{store.error ?? detail.error}</Text>
+        <ErrorText className="text-sm text-danger-foreground">
+          {store.error ?? detail.error}
+        </ErrorText>
       ) : null}
       {saved ? (
         <Button

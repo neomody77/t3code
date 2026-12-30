@@ -7,9 +7,10 @@ const fixture = vi.hoisted(() => ({
   applied: [] as { draftKey: string; text: string }[],
   root: undefined as NavigationState | undefined,
   detailOpens: 0,
+  threadError: vi.fn(),
 }));
 
-vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
+vi.mock("../../components/ui/Dialog", () => ({ threadError: fixture.threadError }));
 vi.mock("./prompt-link-actions", () => ({
   applyLinkedPromptToThreadDraft: async (draftKey: string, prompt: { text: string }) => {
     fixture.applied.push({ draftKey, text: prompt.text });
@@ -136,6 +137,11 @@ describe("takeThreadPromptLink", () => {
     setup();
     takeThreadPromptLink(linkedState());
     takeThreadPromptLink(linkedState("\u200b"));
+    expect(fixture.threadError).toHaveBeenCalledWith(
+      "thread-1",
+      "Could not open link",
+      expect.any(String),
+    );
     fixture.root = threadRoute;
     resolvePendingThreadPromptLink(threadRoute);
     appAtomRegistry.set(fixtureShell, { id: "thread-1" });

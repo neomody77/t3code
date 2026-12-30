@@ -126,6 +126,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg("restore", { $context: "settings search keyword" }),
     msg("unarchive", { $context: "settings search keyword" }),
   ],
+  SettingsPlugins: [
+    msg("plugins", { $context: "settings search keyword" }),
+    msg("extensions", { $context: "settings search keyword" }),
+    msg("wiki", { $context: "settings search keyword" }),
+    "mcp",
+  ],
   SettingsProviderAccounts: [
     msg("provider accounts", { $context: "settings search keyword" }),
     "codex",

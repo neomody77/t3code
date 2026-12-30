@@ -33,7 +33,7 @@ export function canTurnThreadIntoProject(thread: EnvironmentThreadShell): boolea
 export async function turnThreadIntoProject(thread: EnvironmentThreadShell): Promise<void> {
   const title = m(msg("Could not turn thread into a project"));
   if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) {
-    Dialog.alert(title, m(msg("This connection cannot change threads.")));
+    Dialog.threadError(thread.id, title, m(msg("This connection cannot change threads.")));
     return;
   }
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -45,6 +45,6 @@ export async function turnThreadIntoProject(thread: EnvironmentThreadShell): Pro
   );
   if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
     const error = squashAtomCommandFailure(result);
-    Dialog.alert(title, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
+    Dialog.threadError(thread.id, title, errorDisplayMessage(error, m) ?? m(msg("Try again.")));
   }
 }

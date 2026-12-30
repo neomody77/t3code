@@ -1,3 +1,4 @@
+import * as Dialog from "../../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type SavedViewIdentity as SavedViewIdentitySchema,
@@ -6,7 +7,6 @@ import {
 import { useGT, useMessages } from "gt-react-native";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
-import { Alert } from "react-native";
 
 import { prompt as showTextInputDialog } from "../../../components/ui/Dialog";
 import type { MenuProps } from "../../../components/ui/Menu.types";
@@ -60,7 +60,7 @@ export function SavedViewsMenu<Scope extends object>({
       await onApply(view);
       setSelectedId(view.id);
     } catch {
-      Alert.alert(
+      Dialog.error(
         gt(
           "{list, select, pullRequest {Could not apply PR view} other {Could not apply issue view}}",
           {
@@ -82,7 +82,7 @@ export function SavedViewsMenu<Scope extends object>({
         })
       )._tag === "Success";
     if (!saved) {
-      Alert.alert(
+      Dialog.error(
         gt(
           "{list, select, pullRequest {Could not save PR views} other {Could not save issue views}}",
           {
@@ -106,7 +106,7 @@ export function SavedViewsMenu<Scope extends object>({
       onConfirm: (value) => {
         const error = savedViewNameError(value, views, view?.id, messages);
         if (error) {
-          Alert.alert(gt("Could not save view"), error);
+          Dialog.error(gt("Could not save view"), error);
           return;
         }
         const id = view?.id ?? uuidv4();

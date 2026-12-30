@@ -1,20 +1,32 @@
-import { T, useGT } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { type ConnectionCatalogEntry } from "@t3tools/client-runtime/connection";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
-import Constants from "expo-constants";
+import Constants, { ExecutionEnvironment } from "expo-constants";
+import * as Updates from "expo-updates";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
-import { SymbolView } from "../../components/ui/AppSymbol";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
+import { environmentCatalog } from "../../connection/catalog";
 import { useDeadlinePassed } from "../../lib/clock";
+import { environmentSession } from "../../state/session";
+import {
+  connectedServerVersion,
+  installedAppVersion,
+  runningFrontendVersion,
+} from "./about-versions";
 import {
   type AppUpdateCheckState,
-  isAppUpdateCheckAvailable,
-  registerHiddenUpdateTap,
+  getAppUpdateAvailability,
   runAppUpdateCheck,
 } from "../updates/app-updates";
 import { SettingsRow } from "./components/SettingsRow";
@@ -34,13 +46,15 @@ export function SettingsAboutRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <ClientVersionsSection />
+        <ServerVersionsSection />
         <AppSettingsSection />
       </ScrollView>
     </SettingsScreen>
   );
 }
 
-function AppSettingsSection() {
+function ClientVersionsSection() {
   const gt = useGT();
   const [checkState, setCheckState] = useState<{
     readonly state: AppUpdateCheckState;
@@ -51,17 +65,26 @@ function AppSettingsSection() {
   const updateState =
     checkState.state === "current" && confirmationExpired ? "idle" : checkState.state;
   const updateInFlight = useRef(false);
-  const hiddenUpdateTapCount = useRef(0);
-
-  const version = Constants.expoConfig?.version ?? "0.0.0";
-  // Match app.config.ts's production fallback to avoid mislabeling builds as development.
-  const variant = (Constants.expoConfig?.extra?.appVariant as string | undefined) ?? "production";
-  const variantLabel = variant === "production" ? "" : capitalize(variant);
-  // EAS assigns build numbers remotely; only the installed binary knows its own.
-  const build = Application.nativeBuildVersion;
-  const versionWithBuild = build ? `${version} (${build})` : version;
-  const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
-  const updateCheckAvailable = isAppUpdateCheckAvailable();
+  const version = installedAppVersion({
+    nativeVersion: Application.nativeApplicationVersion,
+    nativeBuild: Application.nativeBuildVersion,
+  });
+  const frontend = runningFrontendVersion({
+    isDevelopment:
+      (typeof __DEV__ !== "undefined" && __DEV__) ||
+      Constants.executionEnvironment === ExecutionEnvironment.StoreClient,
+    isEnabled: Updates.isEnabled,
+    isEmbeddedLaunch: Updates.isEmbeddedLaunch,
+    updateId: Updates.updateId,
+  });
+  const frontendSource =
+    frontend.source === "development"
+      ? gt("Development bundle")
+      : frontend.source === "embedded"
+        ? gt("Built into the app")
+        : gt("Downloaded update (OTA)");
+  const updateAvailability = getAppUpdateAvailability();
+  const updateCheckAvailable = updateAvailability === "available";
   const busy =
     updateState === "checking" || updateState === "downloading" || updateState === "restarting";
 
@@ -72,8 +95,8 @@ function AppSettingsSection() {
     // Failures arrive through onFailure; the settled result only matters for unlocking.
     await settlePromise(() =>
       runAppUpdateCheck({
-        applyMode: "immediate",
-        onFailure: (message) => Dialog.alert(gt("Update failed"), message),
+        applyMode: updateState === "ready" ? "immediate" : "download",
+        onFailure: (message) => Dialog.error(gt("Update failed"), message),
         onStateChange: (state) =>
           setCheckState({
             state,
@@ -84,14 +107,10 @@ function AppSettingsSection() {
     updateInFlight.current = false;
   }
 
-  function handleVersionPress() {
-    if (!updateCheckAvailable || updateInFlight.current) return;
-    const tap = registerHiddenUpdateTap(hiddenUpdateTapCount.current);
-    hiddenUpdateTapCount.current = tap.nextCount;
-    if (tap.shouldCheck) {
-      void checkForUpdate();
-    }
-  }
+  const unavailableLabel =
+    updateAvailability === "development"
+      ? gt("Updates require an installed release build.")
+      : gt("Self-hosted updates are not enabled in this app build.");
 
   const statusLabel =
     updateState === "checking"
@@ -106,27 +125,98 @@ function AppSettingsSection() {
               ? gt("Up to date")
               : null;
 
-  const versionRow = (
-    <View className="flex-row items-center gap-4 p-4">
-      <SymbolView
-        name="info.circle"
-        size={22}
-        tintColorClassName="accent-icon"
-        type="monochrome"
-        weight="regular"
+  return (
+    <SettingsSection title={gt("Client / frontend")}>
+      <AboutVersionRow label={gt("Installed app")} value={version ?? gt("Version unknown")} />
+      <AboutVersionRow
+        label={gt("Frontend code ID")}
+        value={frontend.updateId ?? gt("Code ID unavailable")}
+        description={frontendSource}
       />
-      <Text className="flex-1 text-lg text-foreground">
-        <T>Version</T>
-      </Text>
-      <View className="items-end">
-        <Text className="text-lg text-foreground-muted">{versionLabel}</Text>
-        {statusLabel ? (
-          <Text className="text-xs text-foreground-muted/70">{statusLabel}</Text>
-        ) : null}
-      </View>
-    </View>
+      <SettingsRow
+        icon="arrow.down.circle"
+        label={updateState === "ready" ? gt("Restart to apply update") : gt("Check for updates")}
+        value={updateCheckAvailable ? (statusLabel ?? gt("Self-hosted updates")) : unavailableLabel}
+        valuePosition="below"
+        disabled={!updateCheckAvailable || busy}
+        onPress={() => void checkForUpdate()}
+      />
+    </SettingsSection>
   );
+}
 
+function AboutVersionRow(props: {
+  readonly label: string;
+  readonly value: string;
+  readonly description?: string;
+}) {
+  return (
+    <ListRowLayout
+      icon="info.circle"
+      label={props.label}
+      meta={
+        <View className="min-w-0 gap-1">
+          <Text selectable textRole="footnote" className="shrink text-foreground-muted">
+            {props.value}
+          </Text>
+          {props.description ? (
+            <Text textRole="footnote" className="text-foreground-muted">
+              {props.description}
+            </Text>
+          ) : null}
+        </View>
+      }
+    />
+  );
+}
+
+function ServerVersionsSection() {
+  const gt = useGT();
+  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
+  return (
+    <SettingsSection
+      title={gt("Server / backend")}
+      footer={gt("Versions reported by each connected environment.")}
+    >
+      {catalog.entries.size > 0 ? (
+        [...catalog.entries].map(([environmentId, entry]) => (
+          <ServerVersionRow key={environmentId} environmentId={environmentId} entry={entry} />
+        ))
+      ) : (
+        <ListRowLayout label={catalog.isReady ? gt("No environments connected") : gt("Loading…")} />
+      )}
+    </SettingsSection>
+  );
+}
+
+function ServerVersionRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly entry: ConnectionCatalogEntry;
+}) {
+  const gt = useGT();
+  // Observe the existing supervisor; config/session queries would start network requests.
+  const state = useAtomValue(environmentCatalog.stateAtom(props.environmentId));
+  const prepared = useAtomValue(
+    environmentSession.preparedConnectionValueAtom(props.environmentId),
+  );
+  const server = connectedServerVersion({
+    enabled: props.entry.enabled,
+    phase: AsyncResult.getOrElse(state, () => null)?.phase ?? "available",
+    serverVersion: Option.getOrNull(prepared)?.descriptor?.serverVersion,
+  });
+  return (
+    <AboutVersionRow
+      label={props.entry.target.label}
+      value={server.version ?? gt("Version unknown")}
+      description={
+        server.connected ? gt("Connected", { $context: "connection status" }) : gt("Not connected")
+      }
+    />
+  );
+}
+
+function AppSettingsSection() {
+  const gt = useGT();
   return (
     <SettingsSection title={gt("App", { $context: "settings section about this mobile app" })}>
       <SettingsRow
@@ -141,22 +231,6 @@ function AppSettingsSection() {
         target="SettingsOpenSourceLicenses"
       />
       <SettingsRow icon="doc.text" label={gt("Legal")} fullScreenTarget="SettingsLegal" />
-      {updateCheckAvailable ? (
-        <Pressable
-          accessibilityLabel={gt("Version {version}", { version: versionLabel })}
-          accessibilityRole="text"
-          disabled={busy}
-          onPress={handleVersionPress}
-        >
-          {versionRow}
-        </Pressable>
-      ) : (
-        versionRow
-      )}
     </SettingsSection>
   );
-}
-
-function capitalize(value: string): string {
-  return value.length > 0 ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }

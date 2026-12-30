@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
@@ -696,6 +697,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
             {!issue ? (
               detailQuery.error && !detailQuery.isPending ? (
                 <EmptyState
+                  error={true}
                   title={gt("Couldn't load this issue")}
                   detail={detailQuery.error}
                   variant="plain"
@@ -714,13 +716,14 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                   onEditAssignees={() => navigation.navigate("IssueAssignees", identity)}
                 />
                 {mutationError || olderCommentsError || (detail && detailQuery.error) ? (
-                  <Text selectable className="text-sm text-danger-foreground">
+                  <ErrorText selectable className="text-sm text-danger-foreground">
                     {mutationError ?? olderCommentsError ?? detailQuery.error}
-                  </Text>
+                  </ErrorText>
                 ) : null}
                 {!detail ? (
                   detailQuery.error && !detailQuery.isPending ? (
                     <EmptyState
+                      error={true}
                       title={gt("Couldn't load this issue")}
                       detail={detailQuery.error}
                       variant="plain"

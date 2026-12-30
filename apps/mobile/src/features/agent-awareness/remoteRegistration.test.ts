@@ -2,7 +2,7 @@
 
 import * as NodeCrypto from "node:crypto";
 
-import { beforeEach, vi } from "vite-plus/test";
+import { afterEach, beforeEach, vi } from "vite-plus/test";
 import { describe, expect, it } from "@effect/vitest";
 import Constants from "expo-constants";
 import * as Cause from "effect/Cause";
@@ -305,7 +305,12 @@ const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundO
 );
 
 describe("makeRelayDeviceRegistrationRequest", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   beforeEach(() => {
+    vi.stubEnv("EXPO_PUBLIC_T3_ACCOUNT_ENABLED", "1");
     vi.restoreAllMocks();
     vi.mocked(Notifications.getDevicePushTokenAsync).mockResolvedValue({
       type: "ios",
@@ -1026,7 +1031,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     });
 
     const aggregate: RelayAgentActivityAggregateState = {
-      title: "T3 Code",
+      title: "t3lite",
       subtitle: "Agent work in progress",
       activeCount: 1,
       updatedAt: "2026-10-18T10:00:00.000Z",

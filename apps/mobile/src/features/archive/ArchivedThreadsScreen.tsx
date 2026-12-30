@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
 import type {
@@ -32,6 +33,7 @@ import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
+import { archiveListStatus } from "./archiveListStatus";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
 
 export interface ArchivedThreadsHeaderEnvironment {
@@ -276,10 +278,10 @@ function ArchiveError(props: { readonly message: string; readonly onRetry: () =>
   const gt = useGT();
   return (
     <View className="rounded-[20px] border border-danger-border bg-danger p-4">
-      <Text className="text-base font-t3-bold text-danger-foreground">
-        <T>Could not load every archive</T>
-      </Text>
-      <Text className="mt-1 text-sm text-foreground-muted">{props.message}</Text>
+      <ErrorText className="text-base font-t3-bold text-danger-foreground">
+        {gt("Could not load every archive")}
+      </ErrorText>
+      <ErrorText className="mt-1 text-sm text-foreground-muted">{props.message}</ErrorText>
       <View className="mt-3">
         <Button label={gt("Try again")} tone="secondary" onPress={props.onRetry} />
       </View>
@@ -352,7 +354,12 @@ export function ArchivedThreadsScreen(props: {
       openSwipeableRef.current = null;
     }
   };
-  const isInitialLoad = props.isLoading && props.groups.length === 0 && props.error === null;
+  const listStatus = archiveListStatus({
+    groupCount: props.groups.length,
+    isLoading: props.isLoading,
+    error: props.error,
+  });
+  const isInitialLoad = listStatus === "loading";
   const isFiltered = props.searchQuery.trim().length > 0 || props.selectedEnvironmentId !== null;
   const renderListItem = ({ item }: { item: ArchivedThreadListItem }) => {
     if (item.kind === "project") {
@@ -382,6 +389,7 @@ export function ArchivedThreadsScreen(props: {
     );
   };
   const listEmptyComponent = useMemo(() => {
+    if (listStatus === "error" || listStatus === "content") return null;
     if (isInitialLoad) {
       return (
         <View className="items-center py-16">
@@ -403,7 +411,7 @@ export function ArchivedThreadsScreen(props: {
         title={isFiltered ? gt("No matching threads") : gt("No archived threads")}
       />
     );
-  }, [gt, isFiltered, isInitialLoad]);
+  }, [gt, isFiltered, isInitialLoad, listStatus]);
 
   return (
     // Without this native container, formSheet resizing mistakes the background for a header and collapses the list.
@@ -438,7 +446,9 @@ export function ArchivedThreadsScreen(props: {
             keyExtractor={(item) => item.key}
             ListEmptyComponent={listEmptyComponent}
             ListHeaderComponent={
-              props.error ? <ArchiveError message={props.error} onRetry={props.onRefresh} /> : null
+              props.error !== null ? (
+                <ArchiveError message={props.error} onRetry={props.onRefresh} />
+              ) : null
             }
             onScrollBeginDrag={() => openSwipeableRef.current?.close()}
             refreshControl={

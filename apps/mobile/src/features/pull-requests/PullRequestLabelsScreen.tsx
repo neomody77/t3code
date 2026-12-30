@@ -87,7 +87,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
           });
           if (!AsyncResult.isFailure(response)) return;
           const cause = squashAtomCommandFailure(response);
-          Dialog.alert(
+          Dialog.error(
             applied
               ? gt("Couldn't add {labels}", { labels: names.join(", ") })
               : gt("Couldn't remove {labels}", { labels: names.join(", ") }),
@@ -157,6 +157,7 @@ export function PullRequestLabelsScreen({ route }: StaticScreenProps<PullRequest
             ) : (
               <View>
                 <EmptyState
+                  error={!!result.error}
                   title={
                     result.error
                       ? gt("Couldn't load labels")

@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { T, useGT } from "gt-react-native";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
@@ -48,9 +49,13 @@ export function ThreadCommandOutput(props: {
           ? null
           : gt("No output.");
     return message === null ? null : (
-      <Text className="pt-1.5 font-mono text-2xs leading-normal text-foreground-muted">
+      <ErrorText
+        threadId={props.threadId}
+        enabled={!!error}
+        className="pt-1.5 font-mono text-2xs leading-normal text-foreground-muted"
+      >
         {message}
-      </Text>
+      </ErrorText>
     );
   }
   return (

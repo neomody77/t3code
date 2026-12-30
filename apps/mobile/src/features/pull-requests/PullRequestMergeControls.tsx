@@ -233,7 +233,7 @@ export function PullRequestMergeControls(props: {
     setBusy(false);
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
-      Dialog.alert(
+      Dialog.error(
         gt("Couldn't complete the merge action"),
         cause instanceof Error
           ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)

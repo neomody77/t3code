@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -34,6 +35,10 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import {
+  buildThreadLabelMenuChoices,
+  type EnvironmentLabelCatalogEntry,
+} from "@t3tools/client-runtime/thread-tags";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages } from "gt-react-native";
@@ -89,6 +94,7 @@ import {
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
   type ThreadListV2Status,
+  type ThreadListV2FolderDot,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldRecedeThreadRow } from "./thread-row-emphasis";
@@ -384,6 +390,97 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
+});
+
+const LABEL_FOLDER_DOT_CLASS = {
+  attention: "bg-warning",
+  failed: "bg-adaptive-rose-600-400",
+  unread: "bg-adaptive-emerald-600-400",
+  working: "bg-adaptive-sky-600-400",
+} as const;
+
+export const ThreadListV2LabelFolderHeader = memo(function ThreadListV2LabelFolderHeader(props: {
+  readonly tag: string;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly disabled?: boolean;
+  readonly statusDot: ThreadListV2FolderDot;
+  readonly onToggle: (tag: string) => void;
+  readonly pane?: "screen" | "sidebar";
+}) {
+  const gt = useGT();
+  const sidebarPane = props.pane === "sidebar";
+  return (
+    <Pressable
+      accessibilityHint={
+        props.expanded ? gt("Collapses this folder.") : gt("Expands this folder.")
+      }
+      accessibilityLabel={gt("{label}, {count, plural, one {{count} thread} other {{count} threads}}", {
+        label: props.tag,
+        count: props.count,
+      })}
+      accessibilityRole="button"
+      accessibilityState={{
+        disabled: props.disabled,
+        expanded: props.expanded,
+      }}
+      className={cn(
+        "mb-1 mt-2.5 flex-row items-center gap-2",
+        sidebarPane ? "px-3" : "px-5",
+      )}
+      disabled={props.disabled}
+      onPress={() => props.onToggle(props.tag)}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <SymbolView
+        name="folder"
+        size={13}
+        tintColorClassName={
+          sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+        }
+        type="monochrome"
+      />
+      <Text
+        numberOfLines={1}
+        className={cn(
+          "max-w-[65%] shrink text-xs font-t3-medium",
+          sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-secondary",
+        )}
+      >
+        {props.tag}
+      </Text>
+      {!props.expanded && props.statusDot ? (
+        <View
+          className={cn("size-1.5 rounded-full", LABEL_FOLDER_DOT_CLASS[props.statusDot])}
+        />
+      ) : null}
+      {!props.expanded ? (
+        <Text
+          className={cn(
+            "text-xs tabular-nums",
+            sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-tertiary",
+          )}
+        >
+          {props.count}
+        </Text>
+      ) : null}
+      <View
+        className={cn(
+          "h-px flex-1",
+          sidebarPane ? "bg-drawer-border" : "bg-border",
+        )}
+      />
+      <SymbolView
+        name="chevron.down"
+        size={10}
+        tintColorClassName={
+          sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+        }
+        type="monochrome"
+        style={{ transform: [{ rotate: props.expanded ? "180deg" : "0deg" }] }}
+      />
+    </Pressable>
+  );
 });
 
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
@@ -769,6 +866,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
+  readonly onEditThreadLabels: (thread: EnvironmentThreadShell) => void;
+  readonly onToggleThreadLabel?: (
+    thread: EnvironmentThreadShell,
+    tag: string,
+    tagged: boolean,
+  ) => void;
+  readonly onExportThread?: (thread: EnvironmentThreadShell) => void;
+  readonly folderTag?: string | null;
+  readonly envLabelCatalog?: ReadonlyArray<EnvironmentLabelCatalogEntry>;
   readonly onRegenerateThreadTitle: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly onSnoozeThread: (thread: EnvironmentThreadShell, snoozedUntil: string) => void;
@@ -818,6 +924,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onOpenThreadPullRequests,
     onDeleteThread,
     onRenameThread,
+    onEditThreadLabels,
+    onToggleThreadLabel,
+    onExportThread,
     onRegenerateThreadTitle,
     onNewThreadOnBranch,
     onSettleThread,
@@ -832,6 +941,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   } = props;
   const snoozedRow = props.snoozed === true;
   const pinnedRow = props.pinned === true;
+  const folderTag = props.folderTag ?? null;
   const dormant = useSwipeRowDormant(props.activationKey);
 
   const selectThread = () => onSelectThread(thread);
@@ -889,7 +999,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const timeLabel = props.timeLabel && m(props.timeLabel);
   const snoozeWakeLabelText =
     props.snoozeWakeLabelText === undefined ? undefined : m(props.snoozeWakeLabelText);
-  const rowAccessibilityLabel = threadListV2RowAccessibilityLabel(
+  const baseAccessibilityLabel = threadListV2RowAccessibilityLabel(
     {
       title: thread.title,
       variant,
@@ -909,6 +1019,30 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     },
     m,
   );
+
+  const tags = thread.source.tags ?? [];
+  const rowAccessibilityLabel =
+    tags.length > 0
+      ? `${baseAccessibilityLabel}, ${gt("Labels: {labels}", { labels: tags.join(", ") })}`
+      : baseAccessibilityLabel;
+  const tagBadges =
+    tags.length > 0 ? (
+      <Text
+        numberOfLines={1}
+        className={cn(
+          "text-xs",
+          selected
+            ? selectedThreadRowColors.mutedForegroundClassName
+            : rowAppearance.mutedForegroundClassName,
+        )}
+      >
+        {tags
+          .slice(0, 2)
+          .map((tag) => `#${tag}`)
+          .join(" · ")}
+        {tags.length > 2 ? ` +${tags.length - 2}` : ""}
+      </Text>
+    ) : null;
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
@@ -961,8 +1095,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleMoveUp = useCallback(() => onMoveThread?.(thread, "up"), [onMoveThread, thread]);
   const handleMoveDown = useCallback(() => onMoveThread?.(thread, "down"), [onMoveThread, thread]);
   const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
+  const handleUnfold = useCallback(() => {
+    if (folderTag) onToggleThreadLabel?.(thread, folderTag, false);
+  }, [folderTag, onToggleThreadLabel, thread]);
 
-  const canUnsettle = variant === "slim";
+  const canUnsettle = variant === "slim" && !snoozedRow && folderTag === null;
   // The gate's only time-dependent edge is the queued-turn grace window, so its
   // expiry is known without a clock: evaluate at the message's own timestamp.
   // A gate held by runtime status has no expiry, and no clock tick opens it.
@@ -978,6 +1115,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozeSupported: props.snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
+    folderTag,
   });
   const snoozePresets = resolveThreadListV2SnoozePresets(
     {
@@ -1060,6 +1198,28 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [gt, props.autoSettleOptOutSupported, thread.autoSettleDisabledAt],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
+  const labelMenuItem = useMemo<MenuAction>(() => {
+    const choices = buildThreadLabelMenuChoices({
+      threadTags: thread.source.tags ?? [],
+      catalog: props.envLabelCatalog ?? [],
+    });
+    return {
+      id: "labels",
+      title: gt("Labels", { $context: "verb or submenu, thread labels" }),
+      image: "tag",
+      subactions: [
+        ...choices.map(
+          (choice): MenuAction => ({
+            id: `label-toggle:${choice.tag}`,
+            title: choice.tag,
+            image: choice.isFolder ? "folder" : "tag",
+            state: choice.assigned ? "on" : "off",
+          }),
+        ),
+        { id: "labels:custom", title: gt("Custom…", { $context: "manage thread labels" }) },
+      ],
+    };
+  }, [gt, props.envLabelCatalog, thread.source.tags]);
   const titleMenuItems = useMemo<MenuAction[]>(
     () => [
       {
@@ -1113,15 +1273,44 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : []),
       { id: "copy-thread", title: gt("Copy thread"), image: "text.bubble" },
       { id: "copy-thread-id", title: gt("Copy thread ID"), image: "doc.on.doc" },
+      ...(onExportThread
+        ? [{ id: "export", title: gt("Export thread"), image: "square.and.arrow.up" }]
+        : []),
       ...(canShareWithGuest
         ? [{ id: "share-guest", title: gt("Share with guest"), image: "person.badge.plus" }]
         : []),
     ];
+    if (folderTag !== null) {
+      return layoutThreadListV2RowMenuActions(
+        {
+          nested,
+          direct: [
+            ...direct,
+            {
+              id: "unfold",
+              title: gt("Remove from {folder}", { folder: folderTag }),
+              image: "arrow.uturn.backward",
+            },
+            ...(props.settlementSupported ? [localized(CARD_MENU_ACTIONS[0]!)] : []),
+            labelMenuItem,
+          ],
+          reorder: [],
+          pin: pinMenuItems,
+          secondary: [
+            ...titleMenuItems,
+            ...autoSettleMenuItems,
+            localized(LEGACY_MENU_ACTIONS[0]!),
+            localized(CARD_MENU_ACTIONS[1]!),
+          ],
+        },
+        m,
+      );
+    }
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
         {
           nested,
-          direct: [...direct, localized(SNOOZED_MENU_ACTIONS[0]!)],
+          direct: [...direct, localized(SNOOZED_MENU_ACTIONS[0]!), labelMenuItem],
           reorder: [],
           pin: [],
           secondary: [
@@ -1138,7 +1327,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       return layoutThreadListV2RowMenuActions(
         {
           nested,
-          direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
+          direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!), labelMenuItem],
           reorder: reorderMenuItems,
           pin: pinMenuItems,
           secondary: [...titleMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
@@ -1150,7 +1339,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       return layoutThreadListV2RowMenuActions(
         {
           nested,
-          direct: [...direct, localized(SLIM_MENU_ACTIONS[0]!)],
+          direct: [...direct, localized(SLIM_MENU_ACTIONS[0]!), labelMenuItem],
           reorder: reorderMenuItems.filter(
             (action) => action.id !== "move-up" && action.id !== "move-down",
           ),
@@ -1181,6 +1370,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 },
               ]
             : []),
+          labelMenuItem,
         ],
         reorder: reorderMenuItems,
         pin: pinMenuItems,
@@ -1197,6 +1387,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     autoSettleMenuItems,
     canShareWithGuest,
     canUnsettle,
+    folderTag,
+    labelMenuItem,
+    onExportThread,
     pinMenuItems,
     props.settlementSupported,
     reorderMenuItems,
@@ -1222,7 +1415,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
       if (nativeEvent.event === "archive") handleArchive();
+      if (nativeEvent.event === "unfold") handleUnfold();
       if (nativeEvent.event === "rename") handleRename();
+      if (
+        (nativeEvent.event === "labels" || nativeEvent.event === "labels:custom") &&
+        canOperateThread
+      ) {
+        onEditThreadLabels(thread);
+      }
+      if (nativeEvent.event.startsWith("label-toggle:") && canOperateThread) {
+        const tag = nativeEvent.event.slice("label-toggle:".length);
+        onToggleThreadLabel?.(thread, tag, !(thread.source.tags ?? []).includes(tag));
+      }
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
       if (nativeEvent.event === "mark-unread") {
@@ -1239,11 +1443,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           m,
         );
         void copyThreadReference(target).then((didCopy) => {
-          if (!didCopy) Dialog.alert(target.failureTitle, gt("Try copying this thread again."));
+          if (!didCopy)
+            Dialog.threadError(
+              thread.id,
+              target.failureTitle,
+              gt("Try copying this thread again."),
+            );
         });
       }
       if (nativeEvent.event === "copy-thread-id") {
         copyTextWithHaptic(thread.id, { target: "thread-id" });
+      }
+      if (nativeEvent.event === "export") {
+        void onExportThread?.(thread);
       }
       if (nativeEvent.event === "share-guest") {
         navigation.navigate("ThreadGuestShare", {
@@ -1265,7 +1477,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (snoozeSelection._tag === "selected") {
         handleSnooze(snoozeSelection.preset.snoozedUntil);
       } else if (snoozeSelection._tag === "expired") {
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           gt("Could not snooze thread"),
           gt("That snooze time has passed. Choose another time."),
         );
@@ -1275,9 +1488,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       gt,
       m,
       onNewThreadOnBranch,
+      onEditThreadLabels,
+      onToggleThreadLabel,
+      onExportThread,
+      thread.source.tags,
+      canOperateThread,
       thread,
       navigation,
       handleArchive,
+      handleUnfold,
       handleDelete,
       handleRegenerateTitle,
       handleRename,
@@ -1305,6 +1524,19 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         swipeHint: gt("Opens the thread. Swipe left to archive."),
         swipeSnoozeHint: gt("Opens the thread. Swipe left for archive and snooze actions."),
         onPress: handleArchive,
+      };
+    }
+    if (swipeActions.primary === "unfold" && folderTag !== null) {
+      return {
+        accessibilityLabel: gt("Remove {title} from {folder}", {
+          title: thread.title,
+          folder: folderTag,
+        }),
+        icon: "arrow.uturn.backward" as const,
+        label: gt("Remove", { $context: "verb, remove thread from label folder" }),
+        swipeHint: gt("Opens the thread. Swipe left to remove from folder."),
+        swipeSnoozeHint: gt("Opens the thread. Swipe left to remove from folder."),
+        onPress: handleUnfold,
       };
     }
     if (swipeActions.primary === "unsnooze") {
@@ -1338,8 +1570,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     gt,
     handleArchive,
     handleSettle,
+    handleUnfold,
     handleUnsettle,
     handleUnsnooze,
+    folderTag,
     swipeActions.primary,
     thread.title,
   ]);
@@ -1503,9 +1737,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           />
         </View>
       ) : null}
+      {tagBadges ? (
+        <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
+          {tagBadges}
+        </View>
+      ) : null}
       <View className="mt-1 flex-row items-center gap-2" style={{ paddingLeft: titleTextInset }}>
         {(rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError ? (
-          <Text
+          <ErrorText
+            threadId={thread.id}
             className={cn(
               "flex-1 text-xs",
               selected
@@ -1517,7 +1757,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             numberOfLines={1}
           >
             {thread.runtime.lastError}
-          </Text>
+          </ErrorText>
         ) : props.environmentLabel ? (
           <View className="min-w-0 flex-1 flex-row items-center gap-1">
             {props.environmentMachine ? (
@@ -1715,6 +1955,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             >
               {thread.title}
             </Text>
+            {tagBadges}
             {providerNameLabel ? (
               <Text
                 className={cn(

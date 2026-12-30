@@ -54,7 +54,7 @@ export function useFileChipShare(
     })()
       .catch((error: unknown) => {
         if (!request.signal.aborted) {
-          Dialog.alert(
+          Dialog.error(
             gt("Could not share file"),
             errorDisplayMessage(error, m) ?? gt("Try again."),
           );

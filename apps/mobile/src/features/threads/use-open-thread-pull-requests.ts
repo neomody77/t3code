@@ -28,7 +28,8 @@ export function useOpenThreadPullRequests() {
       projectId: String(thread.projectId),
     }).then((opened) => {
       if (!opened)
-        Dialog.alert(
+        Dialog.threadError(
+          thread.id,
           gt(
             "{term, select, mr {Unable to open MR} cr {Unable to open change request} other {Unable to open PR}}",
             { term: changeRequestTermKind(pr.changeRequest) },

@@ -3,6 +3,7 @@ import { Platform, useWindowDimensions, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
+import { ErrorText } from "./ErrorText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 
 export interface ListRowContentProps {
@@ -11,6 +12,7 @@ export interface ListRowContentProps {
   readonly leading?: ReactNode;
   readonly label: string;
   readonly description?: string;
+  readonly descriptionError?: boolean;
   readonly detail?: string;
   /** Rich secondary content under the description, such as scores with emphasized values. */
   readonly meta?: ReactNode;
@@ -22,6 +24,7 @@ export function ListRowLayout({
   leading,
   label,
   description,
+  descriptionError,
   detail,
   meta,
   disabled,
@@ -29,6 +32,7 @@ export function ListRowLayout({
   tone = "default",
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
   const { fontScale } = useWindowDimensions();
+  const Description = descriptionError ? ErrorText : AppText;
   const stackDetail = fontScale >= 1.5;
   return (
     <View
@@ -59,9 +63,9 @@ export function ListRowLayout({
           {label}
         </AppText>
         {description ? (
-          <AppText textRole="footnote" className="text-foreground-muted">
+          <Description textRole="footnote" className="text-foreground-muted">
             {description}
-          </AppText>
+          </Description>
         ) : null}
         {meta}
         {detail && stackDetail ? (

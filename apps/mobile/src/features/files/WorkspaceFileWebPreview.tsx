@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
@@ -104,7 +105,9 @@ function DocumentWebPreview(props: { readonly uri: string }) {
               <Text className="text-xs font-t3-bold text-foreground">
                 <T>Preview failed</T>
               </Text>
-              <Text className="mt-0.5 text-xs leading-snug text-foreground-muted">{loadError}</Text>
+              <ErrorText className="mt-0.5 text-xs leading-snug text-foreground-muted">
+                {loadError}
+              </ErrorText>
             </View>
           ) : null}
         </View>

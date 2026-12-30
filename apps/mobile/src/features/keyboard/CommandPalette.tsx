@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -333,13 +334,6 @@ export function CommandPalette(props: {
         title: gt("Manage environments"),
         searchTerms: ["connections", "server", "remote"],
         run: () => openSettings(navigation, "SettingsEnvironments"),
-      },
-      {
-        key: "scheduledTasks",
-        kind: "action",
-        title: gt("Scheduled tasks"),
-        searchTerms: ["schedule", "automations", "recurring"],
-        run: () => openSettings(navigation, "SettingsScheduledTasks"),
       },
       {
         key: "usage",
@@ -717,13 +711,16 @@ export function CommandPalette(props: {
                 recycleItems
                 contentContainerStyle={{ paddingBottom: 8 }}
                 ListEmptyComponent={
-                  <Text className="p-5 text-center text-foreground-muted">
+                  <ErrorText
+                    enabled={search.failed}
+                    className="p-5 text-center text-foreground-muted"
+                  >
                     {search.isPending
                       ? gt("Searching…")
                       : search.failed
                         ? gt("Couldn't search messages")
                         : gt("No results")}
-                  </Text>
+                  </ErrorText>
                 }
                 // Message results from slower environments may still arrive below.
                 ListFooterComponent={

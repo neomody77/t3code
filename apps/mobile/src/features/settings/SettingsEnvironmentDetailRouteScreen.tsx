@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -21,6 +22,7 @@ import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { m } from "../../i18n/messages";
+import { upstreamServerUpdatesEnabled } from "../../lib/coreWorkbench";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -89,7 +91,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const connected = environment?.isEnabled === true && environment.connectionState === "connected";
   const allowed =
     !AsyncResult.isFailure(sessionResult) && canMaintainEnvironment(session, connected);
-  const running = updateState.status === "running";
+  const running = upstreamServerUpdatesEnabled && updateState.status === "running";
   const providerBusy =
     config?.providers.some(
       (provider) =>
@@ -100,12 +102,15 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const busy = !connected || pending !== null || running || providerBusy;
   const disabled = !allowed || busy;
   const version = config?.environment.serverVersion;
-  const checkedRelease = release?.fromVersion === version ? release : null;
+  const checkedRelease =
+    upstreamServerUpdatesEnabled && release?.fromVersion === version ? release : null;
   const capabilities = config?.environment.capabilities;
   const managedPolicy = config?.managedPolicy;
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
-  const updatesDenial = managedUpdatesDenial(managedPolicy, messages);
+  const updatesDenial = upstreamServerUpdatesEnabled
+    ? managedUpdatesDenial(managedPolicy, messages)
+    : null;
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -128,7 +133,13 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
 
   function requestServerUpdate() {
     const targetVersion = checkedRelease?.targetVersion;
-    if (disabled || !targetVersion || !capabilities || !supportsEnvironmentUpdate(capabilities))
+    if (
+      !upstreamServerUpdatesEnabled ||
+      disabled ||
+      !targetVersion ||
+      !capabilities ||
+      !supportsEnvironmentUpdate(capabilities)
+    )
       return;
     Dialog.alert(
       environment
@@ -232,7 +243,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 <T>Connect this environment to manage it.</T>
               </Text>
             ) : !allowed ? (
-              <Text className="px-2 text-sm text-foreground-muted">
+              <ErrorText enabled={true} className="px-2 text-sm text-foreground-muted">
                 {AsyncResult.isFailure(sessionResult) || session === null || !session.authenticated
                   ? sessionPermissionsUnavailableMessage(
                       {
@@ -244,17 +255,17 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       messages,
                     )
                   : gt("This connection does not have permission to manage the environment.")}
-              </Text>
+              </ErrorText>
             ) : null}
             {error ? (
-              <Text selectable className="px-2 text-sm text-danger-foreground">
+              <ErrorText selectable className="px-2 text-sm text-danger-foreground">
                 {error}
-              </Text>
+              </ErrorText>
             ) : null}
             {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
             {config && !outdated ? (
               <>
-                <SettingsSection title="T3 Code">
+                <SettingsSection title="t3lite">
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">
                       <T>
@@ -271,16 +282,16 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     {updatesDenial ? (
                       <Text className="text-sm text-foreground-muted">{updatesDenial}</Text>
                     ) : null}
-                    {running ? (
+                    {upstreamServerUpdatesEnabled && running ? (
                       <Text className="text-sm text-foreground-muted">
                         {updateState.stage === "resuming"
                           ? gt("Restarting and reconnecting…")
                           : gt("Downloading update…")}
                       </Text>
-                    ) : updateState.status === "failed" ? (
-                      <Text selectable className="text-sm text-danger-foreground">
+                    ) : upstreamServerUpdatesEnabled && updateState.status === "failed" ? (
+                      <ErrorText selectable className="text-sm text-danger-foreground">
                         {serverUpdateFailureText(updateState, messages)}
-                      </Text>
+                      </ErrorText>
                     ) : null}
                     {checkedRelease && !updatesDenial ? (
                       <Text className="text-sm text-foreground-muted">
@@ -312,7 +323,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       onPress={() => void tryOpenExternalUrl(supportUrl)}
                     />
                   ) : null}
-                  {updatesDenial ? null : (
+                  {!upstreamServerUpdatesEnabled || updatesDenial ? null : (
                     <SettingsActionRow
                       icon="arrow.clockwise"
                       label={gt("Check for updates")}
@@ -389,7 +400,8 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                                 : gt("Not installed")}
                           </Text>
                           {provider.updateState && provider.updateState.status !== "idle" ? (
-                            <Text
+                            <ErrorText
+                              enabled={provider.updateState.status === "failed"}
                               selectable
                               className={
                                 provider.updateState.status === "failed"
@@ -405,17 +417,25 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                                   failed: gt("Update failed"),
                                   unchanged: gt("Update unchanged"),
                                 }[provider.updateState.status]}
-                            </Text>
+                            </ErrorText>
                           ) : null}
                           {provider.compatibilityAdvisory?.message ? (
-                            <Text selectable className="text-sm text-foreground-muted">
+                            <ErrorText
+                              enabled={provider.compatibilityAdvisory.status === "broken"}
+                              selectable
+                              className="text-sm text-foreground-muted"
+                            >
                               {provider.compatibilityAdvisory.message}
-                            </Text>
+                            </ErrorText>
                           ) : null}
                           {provider.unavailableReason || provider.message ? (
-                            <Text selectable className="text-sm text-foreground-muted">
+                            <ErrorText
+                              enabled={!!provider.unavailableReason}
+                              selectable
+                              className="text-sm text-foreground-muted"
+                            >
                               {provider.unavailableReason ?? provider.message}
-                            </Text>
+                            </ErrorText>
                           ) : null}
                           {provider.versionAdvisory?.status === "behind_latest" &&
                           !provider.versionAdvisory.canUpdate ? (

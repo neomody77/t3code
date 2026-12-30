@@ -23,6 +23,7 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { requestImageCrop } from "./image-crop-modal";
 
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
@@ -65,7 +66,7 @@ export function useComposerAttachmentActions(props: {
           ]
         : []),
     ];
-    if (problems.length) Dialog.alert(title, problems.join("\n\n"));
+    if (problems.length) Dialog.error(title, problems.join("\n\n"));
   };
   const onPickDraftMedia = async () => {
     const key = props.draftKey;
@@ -75,6 +76,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerMedia({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        cropSingleImage: requestImageCrop,
       });
       report(
         m(msg("Could not attach photo or video")),
@@ -88,7 +90,7 @@ export function useComposerAttachmentActions(props: {
     if (!key || props.locked) return;
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
     if (maxBytes === undefined) {
-      Dialog.alert(
+      Dialog.error(
         m(msg("Could not attach file")),
         m(msg("This server does not support file attachments.")),
       );
@@ -121,7 +123,7 @@ export function useComposerAttachmentActions(props: {
         if (rejected > 0) return false;
         return result.attachments.length > 0;
       } catch (error) {
-        Dialog.alert(
+        Dialog.error(
           m(msg("Could not paste images")),
           errorDisplayMessage(error, m) ?? m(msg("Try again.")),
         );
@@ -153,7 +155,7 @@ export function useComposerAttachmentActions(props: {
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
         report(m(msg("Could not attach pasted text")), null, rejected);
       } catch (error) {
-        Dialog.alert(
+        Dialog.error(
           m(msg("Could not attach pasted text")),
           errorDisplayMessage(error, m) ?? m(msg("Try again.")),
         );

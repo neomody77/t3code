@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { useMemo } from "react";
 
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+
+const EMPTY_FOLDERS: ReadonlyArray<string> = [];
 
 export function useThreadListV2ShelfPreferences() {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
@@ -15,6 +18,15 @@ export function useThreadListV2ShelfPreferences() {
   const workingShelfEnabled = loaded && preferencesResult.value.workingShelfEnabled !== false;
   const workingShelfExpanded =
     loaded && preferencesResult.value.threadListWorkingShelfExpanded === true;
+  const expandedLabelFoldersList = loaded
+    ? (preferencesResult.value.threadListExpandedLabelFolders ?? EMPTY_FOLDERS)
+    : EMPTY_FOLDERS;
+  const expandedLabelFoldersKey = expandedLabelFoldersList.join("\0");
+  const expandedLabelFolders = useMemo(
+    () => new Set(expandedLabelFoldersList),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by joined values for stable Set identity
+    [expandedLabelFoldersKey],
+  );
 
   // Transforms read optimistic state so same-frame presses toggle twice.
   const toggleSnoozedShelf = () => {
@@ -41,6 +53,19 @@ export function useThreadListV2ShelfPreferences() {
       }),
     });
   };
+  const toggleLabelFolder = (tag: string) => {
+    if (!loaded) return;
+    void savePreferences({
+      transform: (current) => {
+        const previous = current.threadListExpandedLabelFolders ?? [];
+        return {
+          threadListExpandedLabelFolders: previous.includes(tag)
+            ? previous.filter((item) => item !== tag)
+            : [...previous, tag],
+        };
+      },
+    });
+  };
 
   return {
     loaded,
@@ -48,8 +73,10 @@ export function useThreadListV2ShelfPreferences() {
     snoozedShelfExpanded,
     workingShelfEnabled,
     workingShelfExpanded,
+    expandedLabelFolders,
     toggleSettledShelf,
     toggleSnoozedShelf,
     toggleWorkingShelf,
+    toggleLabelFolder,
   } as const;
 }

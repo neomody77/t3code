@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useAtomValue } from "@effect/atom-react";
 import {
   linkBatchBlockLabel,
@@ -187,7 +188,7 @@ function LinkSeveralSheet(props: {
               </Text>
             ) : linksState === "failed" ? (
               <View className="gap-2">
-                <Text
+                <ErrorText
                   accessibilityLiveRegion="polite"
                   className="font-sans text-sm leading-5 text-danger-foreground"
                 >
@@ -195,7 +196,7 @@ function LinkSeveralSheet(props: {
                     "Could not check which machines are already linked, so none can be picked: {error}",
                     { error: links.error ?? "" },
                   )}
-                </Text>
+                </ErrorText>
                 <Button
                   label={gt("Retry")}
                   size="compact"
@@ -251,7 +252,8 @@ function LinkSeveralSheet(props: {
                         {machine.label}
                       </Text>
                       {status === null ? null : (
-                        <Text
+                        <ErrorText
+                          enabled={outcome?.kind === "failed"}
                           className={
                             outcome?.kind === "failed"
                               ? "text-sm text-danger-foreground"
@@ -259,7 +261,7 @@ function LinkSeveralSheet(props: {
                           }
                         >
                           {status}
-                        </Text>
+                        </ErrorText>
                       )}
                     </View>
                     {checked ? (
@@ -304,7 +306,8 @@ function LinkSeveralSheet(props: {
           ))}
         </SettingsSection>
         {outcomes.size > 0 && !busy ? (
-          <Text
+          <ErrorText
+            enabled={summary.failed.length > 0}
             accessibilityLiveRegion="polite"
             className="font-sans text-sm leading-5 text-foreground-muted"
           >
@@ -316,7 +319,7 @@ function LinkSeveralSheet(props: {
                   "Linked {linked} of {total}. The ones that failed stay selected, so you can try them again.",
                   { linked: summary.linked, total: outcomes.size },
                 )}
-          </Text>
+          </ErrorText>
         ) : null}
         <Button
           label={

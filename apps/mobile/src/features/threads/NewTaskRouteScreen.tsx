@@ -249,7 +249,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         await releaseShareReservation(incomingShare.id, incomingShare.destination);
       } catch (error) {
         if (signal?.aborted) return;
-        Dialog.alert(
+        Dialog.error(
           gt("Could not change project"),
           errorDisplayMessage(error, m) ??
             gt("The shared content reservation could not be updated."),
@@ -282,7 +282,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           );
     if (signal?.aborted) return;
     if (retargeted === null) {
-      Dialog.alert(
+      Dialog.error(
         gt("Could not change project"),
         gt("Saved drafts could not be loaded. Try again."),
       );
@@ -318,7 +318,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       pendingScratchRef.current = null;
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        Dialog.alert(
+        Dialog.error(
           gt("Could not start without a project"),
           errorDisplayMessage(error, m) ??
             gt("The folder for threads without a project could not be created."),

@@ -265,7 +265,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
-        Dialog.alert(
+        Dialog.error(
           gt("Notifications unavailable"),
           error instanceof Error
             ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
@@ -277,7 +277,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     if (result.value.type === "granted") {
       setNotificationStatus("enabled");
       if (!agentAwarenessNotificationsReady()) {
-        Dialog.alert(
+        Dialog.error(
           gt("Couldn't finish enabling notifications"),
           gt(
             "Notification access was granted, but this device could not be registered with {product}. Notifications will start once registration succeeds.",
@@ -289,7 +289,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
     if (result.value.type === "unsupported") {
       setNotificationStatus("unsupported");
-      Dialog.alert(
+      Dialog.error(
         gt("Notifications unavailable"),
         gt("Agent notifications are unavailable on this platform."),
       );
@@ -297,10 +297,10 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     }
     setNotificationStatus("disabled");
     if (result.value.canAskAgain) {
-      Dialog.alert(gt("Notifications disabled"), gt("Notifications were not enabled."));
+      Dialog.error(gt("Notifications disabled"), gt("Notifications were not enabled."));
       return;
     }
-    Dialog.alert(
+    Dialog.error(
       gt("Notifications disabled"),
       gt("Notifications were denied for this app. Open Settings to enable them."),
       [
@@ -340,7 +340,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       if (permission._tag === "Failure") {
         setLiveActivityStatus("disabled");
         const error = squashAtomCommandFailure(permission);
-        Dialog.alert(
+        Dialog.error(
           gt("Ongoing activity unavailable"),
           error instanceof Error
             ? (errorDisplayMessage(error, resolveMessage) ?? error.message)
@@ -350,7 +350,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       }
       if (permission.value.type !== "granted") {
         setLiveActivityStatus("disabled");
-        Dialog.alert(
+        Dialog.error(
           gt("Notification permission needed"),
           gt("Enable notifications in system Settings to show ongoing agent activity."),
           [
@@ -366,7 +366,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     if (tokenResult._tag === "Failure") {
       setLiveActivityStatus("disabled");
       const error = squashAtomCommandFailure(tokenResult);
-      Dialog.alert(
+      Dialog.error(
         Platform.OS === "android"
           ? gt("Ongoing activity unavailable")
           : gt("Live Activities unavailable"),
@@ -404,7 +404,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
       if (!isAtomCommandInterrupted(updateResult)) {
         const error = squashAtomCommandFailure(updateResult);
         if (reportPartialEnvironmentUpdate(error)) return;
-        Dialog.alert(
+        Dialog.error(
           Platform.OS === "android"
             ? gt("Ongoing activity unavailable")
             : gt("Live Activities unavailable"),
@@ -420,7 +420,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
     setLiveActivityStatus("enabled");
     // Environment linking can precede device registration; only registered devices can receive Live Activities.
     if (updateResult.value) {
-      Dialog.alert(
+      Dialog.error(
         gt("Some environments need an update"),
         gt(
           "The device preference was saved. Update older environment servers to apply the setting there.",
@@ -436,7 +436,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
             ),
       );
     } else {
-      Dialog.alert(
+      Dialog.error(
         gt("Couldn't finish enabling activity updates"),
         gt(
           "This device could not be registered with {product}, so activity updates won't appear yet. They'll start once registration succeeds.",
@@ -521,7 +521,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
   function reportPartialEnvironmentUpdate(error: unknown): boolean {
     if (!isLiveActivityEnvironmentUpdateError(error)) return false;
     refreshManagedRelayEnvironments();
-    Dialog.alert(
+    Dialog.error(
       gt("Some environments were updated"),
       gt("The device setting was not saved. The new setting was applied to: {environments}.", {
         environments: error.updatedEnvironments.join(", "),
@@ -615,7 +615,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
               label={gt("Live Update Settings")}
               onPress={() => {
                 void openAndroidLiveUpdateSettings().catch(() => {
-                  Dialog.alert(
+                  Dialog.error(
                     gt("Couldn't open Settings"),
                     gt(
                       "Open Android Settings, select {product}, then enable Live Updates in Notifications.",

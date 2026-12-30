@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
@@ -219,9 +220,13 @@ export function UsageLimitRecoveryCard({
           </View>
         ) : null}
         {error ? (
-          <Text accessibilityRole="alert" className="text-sm text-destructive">
+          <ErrorText
+            threadId={thread.id}
+            accessibilityRole="alert"
+            className="text-sm text-destructive"
+          >
             {error}
-          </Text>
+          </ErrorText>
         ) : null}
       </View>
     </View>

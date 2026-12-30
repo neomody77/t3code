@@ -1,6 +1,7 @@
 import * as NodeModule from "node:module";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  androidWorkspaceSettingsOpen,
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
@@ -41,6 +42,8 @@ const options = {
     "SettingsOpenSourceLicenses",
     "SettingsUsage",
     "SettingsUsageAccount",
+    "SettingsPlugins",
+    "PluginPage",
   ],
   routeParamList: {},
   routeGetIdList: {},
@@ -256,5 +259,16 @@ describe("Android Settings tab", () => {
     const list = openTab(usage, "pullRequests");
     expect(names(list)).toEqual(["Home"]);
     expect(list.routes[0]?.key).toBe(previous.routes[0]?.key);
+  });
+
+  it("hides Settings tab selection while PluginPage is pushed on top and restores it on pop", () => {
+    const settings = openTab(legacyHistory(), "settings");
+    expect(androidWorkspaceSettingsOpen(settings)).toBe(true);
+    const plugins = apply(settings, StackActions.push("SettingsPlugins"));
+    expect(androidWorkspaceSettingsOpen(plugins)).toBe(true);
+    const pluginPage = apply(plugins, StackActions.push("PluginPage"));
+    expect(androidWorkspaceSettingsOpen(pluginPage)).toBe(false);
+    const back = apply(pluginPage, StackActions.pop());
+    expect(androidWorkspaceSettingsOpen(back)).toBe(true);
   });
 });

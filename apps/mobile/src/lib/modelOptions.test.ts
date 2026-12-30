@@ -921,4 +921,43 @@ describe("synchronized mobile model visibility", () => {
       });
     });
   });
+
+  it("blocks agy-cli custom and fallback models configured on supported drivers", () => {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const claudeConfig = {
+      providers: [
+        {
+          instanceId: claudeInstanceId,
+          driver: "claudeAgent",
+          displayName: "Claude Code",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            { slug: "claude-sonnet-5-5", name: "Sonnet", isCustom: false, capabilities: null },
+            { slug: "agy-cli/gemini-4-neon", name: "Neon", isCustom: true, capabilities: null },
+          ],
+        },
+      ],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [claudeInstanceId]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: { customModels: ["agy-cli/gemini-4-neon"] },
+          },
+        },
+      },
+    } as unknown as ServerConfig;
+    const selection = { instanceId: claudeInstanceId, model: "agy-cli/gemini-4-neon" };
+
+    expect(
+      buildModelOptions(claudeConfig, selection, claudeInstanceId, null).map(
+        (option) => option.selection.model,
+      ),
+    ).toEqual(["claude-sonnet-5-5"]);
+    expect(isModelSelectionUnavailable(claudeConfig, selection, null)).toBe(true);
+    expect(resolveSelectableModelSelection(claudeConfig, selection, null)).toBeNull();
+  });
 });

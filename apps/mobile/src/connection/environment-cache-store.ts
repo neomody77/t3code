@@ -100,6 +100,17 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({ format: "compact" });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
+    queuedPromotions: {
+      load: (environmentId) =>
+        database
+          .loadCache(environmentId, "queued-promotions", "v1")
+          .pipe(Effect.mapError(mapDatabaseError("load-thread"))),
+      save: (environmentId, payload) =>
+        (payload === null
+          ? database.removeCache(environmentId, "queued-promotions", "v1")
+          : database.saveCache(environmentId, "queued-promotions", "v1", 1, payload)
+        ).pipe(Effect.mapError(mapDatabaseError("save-thread"))),
+    },
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) =>
       loadDecodedCache({
         database,

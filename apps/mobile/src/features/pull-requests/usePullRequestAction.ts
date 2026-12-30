@@ -42,7 +42,7 @@ export function usePullRequestAction(params: PullRequestParams, pr: PullRequestD
     setBusy(false);
     if (AsyncResult.isFailure(response)) {
       const cause = squashAtomCommandFailure(response);
-      Dialog.alert(
+      Dialog.error(
         gt(
           "Couldn't update this {term, select, mr {merge request} cr {change request} other {pull request}}",
           {

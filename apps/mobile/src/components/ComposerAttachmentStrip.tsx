@@ -36,6 +36,7 @@ export interface ComposerAttachmentStripProps {
   readonly environmentId?: EnvironmentId;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly onRemove: (imageId: string) => void;
+  readonly onCropImage?: (attachment: DraftComposerImageAttachment) => void;
   readonly onPressPreview?: (source: FilePreviewSource) => void;
   readonly onPressVideo?: (
     attachment: DraftComposerFileAttachment,
@@ -355,6 +356,39 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
                   weight="bold"
                 />
               </Pressable>
+              {props.onCropImage &&
+              (attachment.type === "image" || imageMimeType(attachment) !== null) ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt("Crop {name}", { name: attachment.name })}
+                  className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
+                  style={{
+                    bottom: 4,
+                    right: removeButtonGutter + 4,
+                  }}
+                  hitSlop={6}
+                  onPress={() => {
+                    if (attachment.type === "image") {
+                      props.onCropImage?.(attachment);
+                      return;
+                    }
+                    const { source: _droppedSource, ...rest } = attachment;
+                    props.onCropImage?.({
+                      ...rest,
+                      type: "image",
+                      previewUri: attachment.fileUri,
+                    });
+                  }}
+                >
+                  <SymbolView
+                    name="crop"
+                    size={11}
+                    tintColor="#ffffff"
+                    type="monochrome"
+                    weight="semibold"
+                  />
+                </Pressable>
+              ) : null}
             </View>
           ))}
           {Array.from({ length: pendingImageCount }, (_, index) => (

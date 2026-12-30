@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
@@ -20,6 +21,7 @@ import { ShimmeringWorkContent } from "./thread-work-log";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export interface WorktreeSetupCardProps {
+  readonly threadId: string;
   snapshot: WorktreeSetupSnapshot;
   turnStarted: boolean;
   onCancel: () => void;
@@ -93,7 +95,12 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
   return (
     <View accessibilityLabel={gt("Worktree setup")} className="py-1">
       <View className="min-h-11 flex-row items-center gap-2 border-b border-border px-1">
-        <HeaderLabel label={label} active={running && !detailsOpen} failed={failed} />
+        <HeaderLabel
+          threadId={props.threadId}
+          label={label}
+          active={running && !detailsOpen}
+          failed={failed}
+        />
         <Text
           className="text-2xs text-foreground-secondary"
           style={{ fontVariant: ["tabular-nums"] }}
@@ -127,6 +134,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
           .filter((stage) => stage.id !== "agent")
           .map((stage) => (
             <StageRow
+              threadId={props.threadId}
               key={stage.id}
               stage={stage}
               scriptName={snapshot.setupScript?.name ?? null}
@@ -211,9 +219,13 @@ function WorktreeSetupSummaryRow(props: WorktreeSetupCardProps & SetupDetailsCon
       <View className="w-6 items-center">
         <SymbolView name="xmark" size={14} tintColorClassName="accent-danger-foreground" />
       </View>
-      <Text numberOfLines={1} className="flex-1 text-sm text-danger-foreground">
+      <ErrorText
+        threadId={props.threadId}
+        numberOfLines={1}
+        className="flex-1 text-sm text-danger-foreground"
+      >
         {label}
-      </Text>
+      </ErrorText>
       <Text
         className="text-2xs text-foreground-secondary"
         style={{ fontVariant: ["tabular-nums"] }}
@@ -264,10 +276,12 @@ export function WorktreePreparingHeader() {
 }
 
 function HeaderLabel({
+  threadId = null,
   label,
   active,
   failed = false,
 }: {
+  threadId?: string | null;
   label: string;
   active: boolean;
   failed?: boolean;
@@ -280,7 +294,9 @@ function HeaderLabel({
       showIcon={false}
     />
   ) : (
-    <Text
+    <ErrorText
+      threadId={threadId}
+      enabled={failed}
       numberOfLines={1}
       className={
         failed
@@ -290,11 +306,12 @@ function HeaderLabel({
       style={{ fontVariant: ["tabular-nums"] }}
     >
       {label}
-    </Text>
+    </ErrorText>
   );
 }
 
 function SetupDetailsSheet({
+  threadId,
   snapshot,
   turnStarted,
   onCancel,
@@ -320,7 +337,12 @@ function SetupDetailsSheet({
           .filter((stage) => stage.id !== "agent")
           .map((stage) => (
             <View key={stage.id}>
-              <StageRow stage={stage} scriptName={snapshot.setupScript?.name ?? null} now={now} />
+              <StageRow
+                threadId={threadId}
+                stage={stage}
+                scriptName={snapshot.setupScript?.name ?? null}
+                now={now}
+              />
               {stage.id === "setup-script" &&
               (stage.status === "running" || stage.status === "failed" || stage.tail.length > 0) ? (
                 <OutputTail lines={stage.tail} failed={stage.status === "failed"} />
@@ -328,9 +350,13 @@ function SetupDetailsSheet({
             </View>
           ))}
         {snapshot.phase === "failed" && snapshot.error ? (
-          <Text selectable className="ml-8 mt-2 text-xs text-danger-foreground">
+          <ErrorText
+            threadId={threadId}
+            selectable
+            className="ml-8 mt-2 text-xs text-danger-foreground"
+          >
             {snapshot.error}
-          </Text>
+          </ErrorText>
         ) : null}
         {canCancel ? (
           <View className="mt-3 flex-row items-center justify-end gap-4 border-t border-border pt-1">
@@ -361,12 +387,14 @@ function SetupDetailsSheet({
 }
 
 function StageRow({
+  threadId = null,
   stage,
   scriptName,
   now,
   compact = false,
   animate = true,
 }: {
+  threadId?: string | null;
   stage: WorktreeSetupStage;
   scriptName: string | null;
   now: number;
@@ -422,7 +450,9 @@ function StageRow({
           showIcon={false}
         />
       ) : (
-        <Text
+        <ErrorText
+          threadId={threadId}
+          enabled={stage.status === "failed"}
           numberOfLines={1}
           className={
             stage.status === "failed"
@@ -431,7 +461,7 @@ function StageRow({
           }
         >
           {label}
-        </Text>
+        </ErrorText>
       )}
       {detail ? (
         <Text numberOfLines={1} className="max-w-[25%] shrink text-2xs text-foreground-secondary">

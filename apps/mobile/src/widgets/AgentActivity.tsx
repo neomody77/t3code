@@ -253,7 +253,13 @@ function AgentActivity(
   // inherits.
   const renderLogo = (height: number, color: Foreground, modifiers: typeof linkModifiers = []) => (
     <HStack
-      modifiers={[frame({ width: height * 1.5, height }), foregroundStyle(color), ...modifiers]}
+      // The template's centered glyph fills 410 of 1024 pixels vertically.
+      modifiers={[
+        frame({ width: height * 2.5, height: height * 2.5 }),
+        frame({ width: height * 1.5, height }),
+        foregroundStyle(color),
+        ...modifiers,
+      ]}
     >
       <Image assetName="T3Mark" modifiers={[resizable()]} />
     </HStack>

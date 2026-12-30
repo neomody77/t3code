@@ -1,3 +1,4 @@
+import { ErrorText } from "../../components/ui/ErrorText";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
@@ -465,7 +466,7 @@ export function IssuesScreen(
             </View>
           ) : moreFailure ? (
             <View className="items-center gap-2 px-8 py-4">
-              <Text className="text-xs text-foreground-muted">{moreFailure}</Text>
+              <ErrorText className="text-xs text-foreground-muted">{moreFailure}</ErrorText>
               <Button
                 label={gt("Try again")}
                 accessibilityLabel={gt("Retry loading more issues")}
@@ -491,6 +492,7 @@ export function IssuesScreen(
           ) : (
             <View className="px-8 py-12">
               <EmptyState
+                error={!!list.error}
                 title={
                   list.error
                     ? gt("Couldn't load issues")

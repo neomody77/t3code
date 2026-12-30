@@ -87,7 +87,7 @@ describe("resolveSubagentRowPresentation", () => {
     const row = resolveSubagentRowPresentation({ ...base, status: "pending" });
 
     expect(row.detail).toBeNull();
-    expect(row.statusLabel).toBe("Working");
+    expect(row.statusLabel).toBe("Pending");
   });
 
   it("bounds long result previews without dropping the agent's status", () => {
@@ -309,31 +309,56 @@ describe("resolveSubagentStopTarget", () => {
     },
   };
 
+  const inline = { ...native, canStop: true, nativeTaskRef: null };
+  it("only targets a running inline agent with explicit stop support", () => {
+    expect(resolveSubagentStopTarget(inline)).toEqual({
+      kind: "subagent",
+      input: { threadId: native.threadId, subagentId: native.id },
+    });
+    expect(resolveSubagentStopTarget(native)).toBeNull();
+    expect(resolveSubagentStopTarget({ ...inline, canStop: false })).toBeNull();
+    expect(resolveSubagentStopTarget({ ...inline, runId: null })).toBeNull();
+    for (const status of [
+      "pending",
+      "waiting",
+      "idle",
+      "completed",
+      "cancelled",
+      "interrupted",
+      "failed",
+    ] as const) {
+      expect(resolveSubagentStopTarget({ ...inline, status })).toBeNull();
+    }
+  });
+
   it("targets a supported native task without interrupting its parent run", () => {
-    expect(resolveSubagentStopTarget(native)).toEqual({
+    expect(
+      resolveSubagentStopTarget({ ...native, childThreadId: stopAgent.childThreadId }),
+    ).toEqual({
       kind: "subagent",
       input: { threadId: native.threadId, subagentId: native.id },
     });
   });
 
   it("hides native Stop when the task cannot be identified or stopped", () => {
-    expect(resolveSubagentStopTarget({ ...native, nativeTaskRef: null })).toBeNull();
+    const linked = { ...native, childThreadId: stopAgent.childThreadId };
+    expect(resolveSubagentStopTarget({ ...linked, nativeTaskRef: null })).toBeNull();
     expect(
       resolveSubagentStopTarget({
-        ...native,
+        ...linked,
         nativeTaskRef: { ...native.nativeTaskRef, strength: "weak" },
       }),
     ).toBeNull();
     expect(
       resolveSubagentStopTarget({
-        ...native,
+        ...linked,
         nativeTaskRef: { ...native.nativeTaskRef, nativeId: null },
       }),
     ).toBeNull();
-    expect(resolveSubagentStopTarget({ ...native, runId: null })).toBeNull();
-    expect(resolveSubagentStopTarget({ ...native, status: "completed" })).toBeNull();
+    expect(resolveSubagentStopTarget({ ...linked, runId: null })).toBeNull();
+    expect(resolveSubagentStopTarget({ ...linked, status: "completed" })).toBeNull();
     expect(
-      resolveSubagentStopTarget({ ...native, driver: ProviderDriverKind.make("codex") }),
+      resolveSubagentStopTarget({ ...linked, driver: ProviderDriverKind.make("codex") }),
     ).toBeNull();
   });
 

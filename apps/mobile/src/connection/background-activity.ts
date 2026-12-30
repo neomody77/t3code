@@ -18,6 +18,10 @@ import { AppState } from "react-native";
 
 import * as MobileStorage from "../persistence/mobile-storage";
 import {
+  getConnectionActivityStatus,
+  subscribeBackgroundConnections,
+} from "./background-connection";
+import {
   observeMobileBackgroundActivitySubscription,
   onRetainedMobileBackgroundScopesChange,
   retainedMobileBackgroundScopes,
@@ -56,6 +60,7 @@ export const layerReporter = Layer.effectDiscard(
     let appState = AppState.currentState;
 
     const report = Effect.gen(function* () {
+      if (getConnectionActivityStatus() === "suspended") return;
       const observedAtMs = yield* Clock.currentTimeMillis;
       const active = appState === "active";
       const entries = yield* SubscriptionRef.get(registry.entries);
@@ -92,15 +97,17 @@ export const layerReporter = Layer.effectDiscard(
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         const removeScopeListener = onRetainedMobileBackgroundScopesChange(requestReport);
+        const removeActivityListener = subscribeBackgroundConnections(requestReport);
         const subscription = AppState.addEventListener("change", (nextState) => {
           appState = nextState;
           requestReport();
         });
-        return { removeScopeListener, subscription };
+        return { removeScopeListener, removeActivityListener, subscription };
       }),
-      ({ removeScopeListener, subscription }) =>
+      ({ removeScopeListener, removeActivityListener, subscription }) =>
         Effect.sync(() => {
           removeScopeListener();
+          removeActivityListener();
           subscription.remove();
         }),
     );
