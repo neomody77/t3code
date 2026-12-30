@@ -387,6 +387,28 @@ export function readSelectedEffortValue(
   );
 }
 
+/** The saved reasoning effort label, preferring the option the model marks as its reasoning control. */
+export function formatSelectedEffort(
+  selection: ModelSelection | undefined,
+  descriptors: ReadonlyArray<ProviderOptionDescriptor> = [],
+): string | null {
+  const ids = [
+    ...descriptors.flatMap((descriptor) =>
+      descriptor.type === "select" && descriptor.role === "reasoning" ? [descriptor.id] : [],
+    ),
+    ...REASONING_EFFORT_OPTION_IDS,
+  ];
+  for (const id of ids) {
+    const value = getModelSelectionStringOptionValue(selection, id);
+    if (!value || value === DEFAULT_VARIANT_CHOICE_ID) continue;
+    const descriptor = descriptors.find((candidate) => candidate.id === id);
+    return descriptor?.type === "select"
+      ? (descriptor.options.find((option) => option.id === value)?.label ?? value)
+      : value;
+  }
+  return null;
+}
+
 const SUBAGENT_STATUS_LABELS: Record<OrchestrationV2ExecutionNode["status"], string> = {
   idle: msg("Idle"),
   pending: msg("Working"),
@@ -509,7 +531,18 @@ export function deriveThreadStructureRuntime(
   // A pull request watch can hold a thread that never ran.
   if (latestRun === null && !backgroundWorkHoldsRun) return null;
   const activeRunId =
-    latestMatchingRun(projection, (run) => INTERRUPTIBLE_RUN_STATUSES.has(run.status))?.id ?? null;
+    latestMatchingRun(
+      projection,
+      (run) =>
+        INTERRUPTIBLE_RUN_STATUSES.has(run.status) ||
+        (run.status === "waiting" &&
+          run.completedAt === null &&
+          projection.runtimeRequests.some(
+            (request) =>
+              request.status === "pending" &&
+              projection.nodes.some((node) => node.id === request.nodeId && node.runId === run.id),
+          )),
+    )?.id ?? null;
   const failureItem = latestRootProviderFailureItem(latestRunProjection, projection.turnItems);
   const sessionError = providerSession?.lastError ?? null;
   return {

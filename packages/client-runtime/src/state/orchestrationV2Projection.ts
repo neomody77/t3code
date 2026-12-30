@@ -19,6 +19,8 @@ import {
   isOrchestrationV2TurnItemVisible,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
+import { subagentForItem } from "./itemSupport.ts";
+
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
   readonly latestLocalTurnOrdinal?: number | null;
@@ -66,12 +68,15 @@ function upsertEntity<T extends { readonly id: unknown }>(
 }
 
 // A deduped item repeats a record the stream just sent, so search newest first.
-function latestBodies(projection: OrchestrationV2ThreadProjection): DedupedBodySource {
+function latestBodies(
+  projection: OrchestrationV2ThreadProjection,
+  item: OrchestrationV2TurnItem,
+): DedupedBodySource {
   return {
     messageText: (id) => projection.messages.findLast((message) => message.id === id)?.text,
     checkpointFiles: (id) =>
       projection.checkpoints.findLast((checkpoint) => checkpoint.id === id)?.files,
-    subagent: (id) => projection.subagents.findLast((subagent) => subagent.id === id),
+    subagent: () => subagentForItem(projection, item),
   };
 }
 
@@ -79,7 +84,9 @@ function removeVisibleItem(
   rows: OrchestrationV2ThreadProjection["visibleTurnItems"],
   sourceItemId: OrchestrationV2TurnItem["id"],
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
-  const index = rows.findIndex((row) => row.sourceItemId === sourceItemId);
+  const index = rows.findIndex(
+    (row) => row.visibility === "local" && row.sourceItemId === sourceItemId,
+  );
   if (index === -1) return rows;
   return renumberVisibleItems([...rows.slice(0, index), ...rows.slice(index + 1)]);
 }
@@ -150,7 +157,11 @@ function shouldDropMissingPartialTurnItem(
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
 ): boolean {
-  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
+  if (
+    projection.visibleTurnItems.some(
+      (row) => row.visibility === "local" && row.sourceItemId === item.id,
+    )
+  ) {
     return false;
   }
   if (item.runId === null) {
@@ -201,10 +212,13 @@ function upsertVisibleTurnItem(
   latestLocalTurnOrdinal: number | null | undefined,
 ): OrchestrationV2ThreadProjection["visibleTurnItems"] {
   const rows = projection.visibleTurnItems;
-  // Streamed updates land on the newest rows. Item ids are unique, so the
-  // search can start there.
+  // An inherited card can share a provider id with a local item.
   let index = rows.length - 1;
-  while (index >= 0 && rows[index]!.sourceItemId !== item.id) index -= 1;
+  while (
+    index >= 0 &&
+    (rows[index]!.sourceThreadId !== item.threadId || rows[index]!.sourceItemId !== item.id)
+  )
+    index -= 1;
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -231,8 +245,7 @@ function upsertVisibleTurnItem(
     return rows;
   }
   // The item goes before the first later local row, as if its old row were
-  // removed first. Inserts, reorders, and inherited-to-local changes need
-  // this ordering pass; replacements above preserve every other row.
+  // removed first. Only inserts and reorders need this ordering pass.
   let insertion = rows.length;
   for (let candidate = 0; candidate < rows.length; candidate += 1) {
     const row = rows[candidate]!;
@@ -373,17 +386,30 @@ export function applyOrchestrationV2ProjectionEvent(
     }
     case "node.updated":
       return { ...base, nodes: upsertEntity(base.nodes, event.payload) };
-    case "subagent.updated":
+    case "subagent.updated": {
+      const task = event.payload;
+      if (task.threadId !== event.threadId) return projection;
+      const previous = base.subagents.find(
+        (agent) =>
+          agent.id === task.id &&
+          agent.threadId === task.threadId &&
+          agent.runId === task.runId &&
+          agent.origin === task.origin &&
+          agent.childThreadId === task.childThreadId,
+      );
+      const restored = restoreSubagentBodies(task, previous);
       return {
         ...base,
         subagents: upsertEntity(
           base.subagents,
-          restoreSubagentBodies(
-            event.payload,
-            base.subagents.find((subagent) => subagent.id === event.payload.id),
-          ),
+          restored.origin === "provider_native" &&
+            restored.progress === undefined &&
+            previous?.progress !== undefined
+            ? { ...restored, progress: previous.progress }
+            : restored,
         ),
       };
+    }
     case "provider-session.attached":
     case "provider-session.updated":
       return {
@@ -430,14 +456,29 @@ export function applyOrchestrationV2ProjectionEvent(
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
-      let payload = restoreTurnItemBodies(event.payload, latestBodies(projection));
+      if (event.payload.type === "subagent" && event.payload.threadId !== event.threadId)
+        return projection;
+      let payload = restoreTurnItemBodies(event.payload, latestBodies(projection, event.payload));
       // Streamed updates land on the newest items, so search from the end.
       let itemIndex = projection.turnItems.length - 1;
       while (itemIndex >= 0 && projection.turnItems[itemIndex]!.id !== payload.id) {
         itemIndex -= 1;
       }
-      const deferredWork =
-        itemIndex === -1 ? undefined : projection.turnItems[itemIndex]?.deferredWork;
+      const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
+      if (
+        payload.type === "subagent" &&
+        payload.origin === "provider_native" &&
+        payload.progress === undefined &&
+        previous?.type === "subagent" &&
+        previous.origin === payload.origin &&
+        previous.runId === payload.runId &&
+        previous.subagentId === payload.subagentId &&
+        previous.childThreadId === payload.childThreadId &&
+        previous.progress !== undefined
+      ) {
+        payload = { ...payload, progress: previous.progress };
+      }
+      const deferredWork = previous?.deferredWork;
       if (deferredWork !== undefined) payload = { ...payload, deferredWork };
       if (
         partialTimeline &&
@@ -453,7 +494,6 @@ export function applyOrchestrationV2ProjectionEvent(
       const next = { ...base, turnItems };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
-      const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
       const visible =
         payload.type === "run_interrupt_request" || previous?.type === "run_interrupt_request"
           ? { ...next, visibleTurnItems: activeVisibleTurnItems(next) }

@@ -39,6 +39,41 @@ describe("T3 device instructions", () => {
     );
   });
 
+  it("allow direct device work without bypassing access or ownership", () => {
+    assert.include(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, "choose either the Device panel or direct");
+    assert.include(
+      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+      "direct CLI use does not require opening the panel or trying its tools first",
+    );
+    assert.include(
+      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+      "no separate request for that transport is needed",
+    );
+    assert.include(
+      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+      "does not bypass a permission denial, disabled device access, or another session's ownership",
+    );
+    assert.notInclude(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, "drive a device over ssh only when");
+    assert.notInclude(T3_CODE_DEVICE_TOOL_INSTRUCTIONS, "never write ssh or simctl steps");
+  });
+
+  it("give explicit user authorization precedence over T3 defaults in main and subagent guidance", () => {
+    assert.include(
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      "the user's explicit instructions and authorization take precedence",
+    );
+    for (const instructions of [
+      T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+      T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+    ]) {
+      assert.include(
+        instructions,
+        "The user's explicit choice and authorization take precedence over T3's device-tool defaults",
+      );
+      assert.include(instructions, "do not ask for the same permission again");
+    }
+  });
+
   it("reach OpenCode and Cursor only when the session holds device access", () => {
     assert.include(t3OrchestrationSystemPrompt(true, true), T3_CODE_DEVICE_TOOL_INSTRUCTIONS);
     assert.notInclude(t3OrchestrationSystemPrompt(true, false), "## T3 Code devices");

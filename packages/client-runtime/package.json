@@ -139,6 +139,10 @@
       "types": "./src/scheduledTaskWorktree.ts",
       "default": "./src/scheduledTaskWorktree.ts"
     },
+    "./connection/dataChannel": {
+      "types": "./src/connection/dataChannel.ts",
+      "default": "./src/connection/dataChannel.ts"
+    },
     "./connection": {
       "types": "./src/connection/index.ts",
       "default": "./src/connection/index.ts"
@@ -178,6 +182,10 @@
     "./operations": {
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"
+    },
+    "./operations/sendLog": {
+      "types": "./src/operations/sendLog.ts",
+      "default": "./src/operations/sendLog.ts"
     },
     "./operations/projects": {
       "types": "./src/operations/projects.ts",
@@ -238,6 +246,10 @@
     "./queued-run-edit": {
       "types": "./src/queuedRunEdit.ts",
       "default": "./src/queuedRunEdit.ts"
+    },
+    "./diagnostics": {
+      "types": "./src/diagnostics.ts",
+      "default": "./src/diagnostics.ts"
     },
     "./clock": {
       "types": "./src/clock.ts",
@@ -415,6 +427,10 @@
       "types": "./src/state/subagentDisplay.ts",
       "default": "./src/state/subagentDisplay.ts"
     },
+    "./state/runActivity": {
+      "types": "./src/state/runActivity.ts",
+      "default": "./src/state/runActivity.ts"
+    },
     "./state/subagentRuntime": {
       "types": "./src/state/subagentRuntime.ts",
       "default": "./src/state/subagentRuntime.ts"
@@ -530,6 +546,10 @@
     "./thread-pull-requests": {
       "types": "./src/threadPullRequests.ts",
       "default": "./src/threadPullRequests.ts"
+    },
+    "./thread-tags": {
+      "types": "./src/threadTags.ts",
+      "default": "./src/threadTags.ts"
     },
     "./thread-reference": {
       "types": "./src/threadReference.ts",

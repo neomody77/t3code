@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 
 import * as ConnectionResolver from "./resolver.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -16,6 +18,7 @@ import {
   BearerConnectionCredential,
   type ConnectionCatalogEntry,
   SshConnectionProfile,
+  TailcatConnectionProfile,
   type ConnectionCredential,
   type ConnectionProfile,
 } from "./catalog.ts";
@@ -23,6 +26,7 @@ import * as ConnectionCredentialStore from "./credentialStore.ts";
 import {
   ConnectionTransientError,
   PrimaryConnectionTarget,
+  BearerConnectionTarget,
   SshConnectionTarget,
   type ConnectionTarget,
 } from "./model.ts";
@@ -54,6 +58,7 @@ function catalogEntry(
 }
 
 const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((options?: {
+  readonly tailcat?: typeof ClientCapabilities.TailcatGateway.Service;
   readonly profiles?: ReadonlyArray<ConnectionProfile>;
   readonly profileStore?: ConnectionProfileStore.ConnectionProfileStore["Service"];
   readonly credentials?: ReadonlyArray<readonly [string, ConnectionCredential]>;
@@ -165,12 +170,102 @@ const makeDependencies = Effect.fn("TestConnectionResolver.makeDependencies")((o
     ),
     Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, remote),
     Layer.succeed(ClientCapabilities.SshEnvironmentGateway, ssh),
+    ...(options?.tailcat === undefined
+      ? []
+      : [Layer.succeed(ClientCapabilities.TailcatGateway, options.tailcat)]),
   );
 
   return Effect.succeed(ConnectionResolver.layer.pipe(Layer.provide(layerDependencies)));
 });
 
 describe("ConnectionResolver", () => {
+  it.effect(
+    "reopens Tailcat at the current port and closes it on identity mismatch or cancellation",
+    () =>
+      Effect.gen(function* () {
+        const connectionId = "tailcat:environment-1:3773";
+        const profile = new TailcatConnectionProfile({
+          connectionId,
+          environmentId: ENVIRONMENT_ID,
+          label: "Host",
+          remotePort: 3773,
+        });
+        const entry = catalogEntry(
+          new BearerConnectionTarget({
+            connectionId,
+            environmentId: ENVIRONMENT_ID,
+            label: "Host",
+          }),
+          Option.some(profile),
+        );
+        let opened = 0;
+        const closed: number[] = [];
+        const tailcat = ClientCapabilities.TailcatGateway.of({
+          open: () =>
+            Effect.sync(() => {
+              const handle = ++opened;
+              return {
+                httpBaseUrl: `http://127.0.0.1:${4000 + handle}`,
+                close: Effect.sync(() => {
+                  closed.push(handle);
+                }),
+              };
+            }),
+          saveAddress: () => Effect.void,
+          removeAddress: () => Effect.void,
+        });
+        const dependencies = {
+          tailcat,
+          credentials: [
+            [connectionId, new BearerConnectionCredential({ token: "session" })] as const,
+          ],
+        };
+        const broker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(yield* makeDependencies(dependencies)),
+        );
+        const first = yield* broker.prepare(entry);
+        yield* first.closeTransport!;
+        const second = yield* broker.prepare(entry);
+        expect(first.httpBaseUrl).toBe("http://127.0.0.1:4001");
+        expect(second.httpBaseUrl).toBe("http://127.0.0.1:4002");
+        yield* second.closeTransport!;
+        const otherId = EnvironmentId.make("other-environment");
+        const other = catalogEntry(
+          new BearerConnectionTarget({ connectionId, environmentId: otherId, label: "Other" }),
+          Option.some(new TailcatConnectionProfile({ ...profile, environmentId: otherId })),
+        );
+        const mismatch = yield* broker.prepare(other).pipe(Effect.result);
+        expect(mismatch._tag).toBe("Failure");
+        expect(closed).toEqual([1, 2, 3]);
+        const authorizing = yield* Deferred.make<void>();
+        const cancellingBroker = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(
+            yield* makeDependencies({
+              ...dependencies,
+              authorizeBearer: () =>
+                Deferred.succeed(authorizing, undefined).pipe(Effect.andThen(Effect.never)),
+            }),
+          ),
+        );
+        const fiber = yield* Effect.forkChild(cancellingBroker.prepare(entry));
+        yield* Deferred.await(authorizing);
+        yield* Fiber.interrupt(fiber);
+        expect(closed).toEqual([1, 2, 3, 4]);
+
+        const withoutCredential = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(yield* makeDependencies({ tailcat })),
+        );
+        expect((yield* withoutCredential.prepare(entry).pipe(Effect.result))._tag).toBe("Failure");
+        const incompatible = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(
+            yield* makeDependencies({ ...dependencies, descriptorProtocolVersion: null }),
+          ),
+        );
+        expect((yield* incompatible.prepare(entry).pipe(Effect.result))._tag).toBe("Failure");
+        expect(closed).toEqual([1, 2, 3, 4, 5, 6]);
+      }),
+  );
+
   it.effect("blocks an old host during discovery before opening orchestration RPC", () =>
     Effect.gen(function* () {
       const layerBroker = yield* makeDependencies({ descriptorProtocolVersion: null });
@@ -200,12 +295,17 @@ describe("ConnectionResolver", () => {
         wsBaseUrl: "ws://127.0.0.1:3777",
       });
 
-      expect(yield* broker.prepare(catalogEntry(target))).toEqual({
+      const prepared = yield* broker.prepare(catalogEntry(target));
+      const query = new URL(prepared.socketUrl).searchParams;
+      for (const omitted of ["clientDeviceType", "clientDevice", "clientOwner"]) {
+        expect(query.has(omitted)).toBe(false);
+      }
+      expect(prepared).toEqual({
         environmentId: ENVIRONMENT_ID,
         label: "Primary",
         httpBaseUrl: "http://127.0.0.1:3777",
         socketUrl:
-          "ws://127.0.0.1:3777/ws?clientSurface=web&clientDeviceType=desktop&connectionMethod=direct&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences",
+          "ws://127.0.0.1:3777/ws?clientSurface=web&connectionMethod=direct&orchestrationProtocol=2&clientCapabilities=settingsSecretReferences",
         httpAuthorization: null,
         target,
         // The shell reads the server's build and shell flags here before the socket opens.

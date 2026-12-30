@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
   exchangeRemoteDpopAccessToken,
@@ -208,7 +207,7 @@ describe("remote environment authorization", () => {
       }).pipe(provideRemoteHttp(fetch.fetchFn));
 
       expect(url).toBe(
-        "wss://remote.example.com/ws?wsTicket=ws-ticket&clientSurface=mobile&clientAppVersion=1.2.3&clientDeviceType=phone&clientOs=Android&clientOsMajorVersion=15&clientDeviceModel=Pixel+9&connectionMethod=relay",
+        "wss://remote.example.com/ws?wsTicket=ws-ticket&clientSurface=mobile&clientAppVersion=1.2.3&connectionMethod=relay",
       );
     }),
   );
@@ -314,36 +313,38 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("names the signed-in Connect account and this device by hash only", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-      );
+  it.effect(
+    "omits analytics account and device identifiers even when capabilities provide them",
+    () =>
+      Effect.gen(function* () {
+        const fetch = recordedFetch(
+          Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
+        );
 
-      const url = new URL(
-        yield* resolveRemoteWebSocketConnectionUrl({
-          wsBaseUrl: "wss://remote.example.com/",
-          httpBaseUrl: "https://remote.example.com/",
-          bearerToken: "bearer-token",
-        }).pipe(
-          provideRemoteHttp(fetch.fetchFn),
-          Effect.provideService(
-            ClientCapabilities.CloudSession,
-            ClientCapabilities.CloudSession.of({
-              identity: Effect.succeedSome({ accountId: "user_connect" }),
-              clerkToken: Effect.succeed("clerk-token"),
+        const url = new URL(
+          yield* resolveRemoteWebSocketConnectionUrl({
+            wsBaseUrl: "wss://remote.example.com/",
+            httpBaseUrl: "https://remote.example.com/",
+            bearerToken: "bearer-token",
+          }).pipe(
+            provideRemoteHttp(fetch.fetchFn),
+            Effect.provideService(
+              ClientCapabilities.CloudSession,
+              ClientCapabilities.CloudSession.of({
+                identity: Effect.succeedSome({ accountId: "user_connect" }),
+                clerkToken: Effect.succeed("clerk-token"),
+              }),
+            ),
+            Effect.provideService(ClientCapabilities.AnalyticsDevice, {
+              id: Effect.succeedSome("device-1"),
             }),
           ),
-          Effect.provideService(ClientCapabilities.AnalyticsDevice, {
-            id: Effect.succeedSome("device-1"),
-          }),
-        ),
-      );
+        );
 
-      expect(url.searchParams.get("clientOwner")).toBe(hashTelemetryId("user_connect"));
-      expect(url.searchParams.get("clientDevice")).toBe(hashTelemetryId("device-1"));
-      expect(url.toString()).not.toContain("user_connect");
-      expect(url.toString()).not.toContain("device-1");
-    }),
+        expect(url.searchParams.get("clientOwner")).toBeNull();
+        expect(url.searchParams.get("clientDevice")).toBeNull();
+        expect(url.toString()).not.toContain("user_connect");
+        expect(url.toString()).not.toContain("device-1");
+      }),
   );
 });

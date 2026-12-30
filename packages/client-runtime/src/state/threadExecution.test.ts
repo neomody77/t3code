@@ -675,6 +675,20 @@ describe("deriveRunlessWorkStartedAt", () => {
     completedAt: null,
   });
 
+  it("targets a waiting approval but not unrelated background work", () => {
+    const waiting = run("waiting", 1, "waiting");
+    const pending = request("approval", "pending");
+    const projection = {
+      ...v2Projection,
+      runs: [waiting],
+      nodes: [{ ...rootTurn("waiting"), id: pending.nodeId, runId: waiting.id }],
+      runtimeRequests: [pending],
+    };
+    expect(deriveThreadRuntime(projection)?.activeRunId).toBe(waiting.id);
+    expect(deriveThreadRuntime({ ...projection, nodes: [] })?.activeRunId).toBeNull();
+    expect(deriveThreadRuntime({ ...projection, runtimeRequests: [] })?.activeRunId).toBeNull();
+  });
+
   const nativeChild = {
     ...v2Projection,
     thread: {

@@ -240,6 +240,95 @@ const registerSwitchedOffEnvironment = Effect.gen(function* () {
 });
 
 describe("connection onboarding", () => {
+  it.effect.each([
+    { expected: "environment-paired", succeeds: true },
+    { expected: "different-environment", succeeds: false },
+  ])("pairs Tailcat only after verifying environment $expected", ({ expected, succeeds }) => {
+    const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+    const saved: string[] = [];
+    let closes = 0;
+    const gateway = ClientCapabilities.TailcatGateway.of({
+      open: () =>
+        Effect.succeed({
+          httpBaseUrl: "http://127.0.0.1:4123/",
+          close: Effect.sync(() => {
+            closes++;
+          }),
+        }),
+      saveAddress: (_id, address) =>
+        Effect.sync(() => {
+          saved.push(address);
+        }),
+      removeAddress: () => Effect.void,
+    });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const pairingUrl = `t3code://tailcat?${new URLSearchParams({ v: "1", address: "tcCaseSensitiveAbC", environmentId: expected, pairingCode: "pairing-token" })}`;
+      const result = yield* onboarding.registerPairing({ pairingUrl }).pipe(Effect.result);
+      expect(result._tag).toBe(succeeds ? "Success" : "Failure");
+      expect(calls.some((call) => call.url.endsWith("/oauth/token"))).toBe(succeeds);
+      expect(saved).toEqual(succeeds ? ["tcCaseSensitiveAbC"] : []);
+      expect(closes).toBe(1);
+      if (succeeds) {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const entry = (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID);
+        expect(Option.getOrNull(entry!.profile)).toMatchObject({
+          _tag: "TailcatConnectionProfile",
+          remotePort: 3773,
+        });
+        expect(JSON.stringify(Option.getOrNull(entry!.profile))).not.toContain("4123");
+      }
+    }).pipe(
+      Effect.provide(layerPairingOnboarding(undefined, calls)),
+      Effect.provideService(ClientCapabilities.TailcatGateway, gateway),
+    );
+  });
+
+  it.effect("adds multiple distinct Tailcat routes with endpoint hints to one environment", () => {
+    const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+    const saved = new Map<string, string>();
+    const gateway = ClientCapabilities.TailcatGateway.of({
+      open: () =>
+        Effect.succeed({
+          httpBaseUrl: "http://127.0.0.1:4123/",
+          close: Effect.void,
+        }),
+      saveAddress: (id, address) =>
+        Effect.sync(() => {
+          saved.set(id, address);
+        }),
+      removeAddress: (id) =>
+        Effect.sync(() => {
+          saved.delete(id);
+        }),
+      describeAddress: (address) =>
+        Effect.succeed(address.includes("RegionOne") ? "derp-1.example.test" : "derp-2.example.test"),
+    });
+    return Effect.gen(function* () {
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const link1 = `t3lite://tailcat?${new URLSearchParams({ v: "1", address: "tcRegionOneAddr", environmentId: "environment-paired", pairingCode: "code-1" })}`;
+      const link2 = `t3lite://tailcat?${new URLSearchParams({ v: "1", address: "tcRegionTwoAddr", environmentId: "environment-paired", pairingCode: "code-2" })}`;
+      yield* onboarding.registerPairing({ pairingUrl: link1 });
+      yield* onboarding.registerPairing({
+        pairingUrl: link2,
+        expectedEnvironmentId: PAIRED_ENVIRONMENT_ID,
+      });
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(PAIRED_ENVIRONMENT_ID)!;
+      const routes = connectionRoutes(entry);
+      expect(routes).toHaveLength(2);
+      const hints = routes.map((route) => {
+        const profile = Option.getOrNull(route.profile);
+        return profile?._tag === "TailcatConnectionProfile" ? profile.endpointHint : undefined;
+      });
+      expect(hints).toEqual(["derp-2.example.test", "derp-1.example.test"]);
+      expect(saved.size).toBe(2);
+    }).pipe(
+      Effect.provide(layerPairingOnboarding(undefined, calls)),
+      Effect.provideService(ClientCapabilities.TailcatGateway, gateway),
+    );
+  });
+
   it.effect("prepares a persisted bearer registration from pairing details", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
@@ -557,6 +646,7 @@ describe("connection onboarding", () => {
       });
 
       assert(registration.credential._tag === "BearerConnectionCredential");
+      assert(registration.profile._tag === "BearerConnectionProfile");
       const session = yield* fetchRemoteSessionState({
         httpBaseUrl: registration.profile.httpBaseUrl,
         bearerToken: registration.credential.token,

@@ -111,6 +111,30 @@ describe("runAttachmentUploadCycle", () => {
       expect(removeCalls).toEqual([]);
     }),
   );
+
+  it.effect("maps mint interruption to ConnectionTransientError", () =>
+    Effect.gen(function* () {
+      removeCalls.length = 0;
+      const result = yield* runAttachmentUploadCycle({
+        registry,
+        createUploadUrl: {
+          label: "test:create-upload-url-interrupt",
+          run: () => Effect.interrupt,
+        },
+        remove,
+        environmentId,
+        upload: uploadInput,
+        resolveUploadUrl: () => "https://environment.test/upload",
+        transport: () => Effect.void,
+      });
+
+      expect(result.status).toBe("failed");
+      if (result.status !== "failed") return;
+      expect(result.step).toBe("mint");
+      expect((result.error as { _tag?: string })._tag).toBe("ConnectionTransientError");
+      expect(String(result.error)).not.toContain("All fibers interrupted");
+    }),
+  );
 });
 
 describe("verifyPersistedAttachmentUpload", () => {
@@ -139,6 +163,23 @@ describe("verifyPersistedAttachmentUpload", () => {
       expect(yield* verify).toMatchObject({ status: "failed" });
       expect(yield* verify).toEqual({ status: "verified" });
       expect(lookups).toBe(2);
+    }),
+  );
+
+  it.effect("maps verification interruption to ConnectionTransientError", () =>
+    Effect.gen(function* () {
+      const interruptedAtom = Atom.make(Effect.interrupt).pipe(Atom.keepAlive);
+      const liveRegistry = AtomRegistry.make();
+      const result = yield* verifyPersistedAttachmentUpload({
+        registry: liveRegistry,
+        createAssetUrl: () => interruptedAtom,
+        environmentId,
+        attachmentId: "pending-interrupt",
+      });
+
+      expect(result.status).toBe("failed");
+      if (result.status !== "failed") return;
+      expect((result.error as { _tag?: string })._tag).toBe("ConnectionTransientError");
     }),
   );
 });

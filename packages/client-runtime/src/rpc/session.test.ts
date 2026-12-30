@@ -6,6 +6,10 @@ import {
   ServerConfigStreamEvent,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
   ServerProvider,
+  CommandId,
+  RunId,
+  ThreadId,
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -291,6 +295,117 @@ const publishConfigEvents = Effect.fn("TestRpcSessionFactory.publishConfigEvents
 });
 
 describe("RpcSessionFactory", () => {
+  it.effect(
+    "reports command send on the bound connection before ACK without affecting delivery",
+    () =>
+      Effect.gen(function* () {
+        const observed = yield* Queue.unbounded<string>();
+        const { factory, sockets } = yield* makeFactory({
+          onCommandSent: (connection, operation) => {
+            Queue.offerUnsafe(observed, connection === PREPARED ? operation : "wrong-connection");
+            throw new Error("diagnostic sink unavailable");
+          },
+        });
+        const session = yield* factory.connect(PREPARED);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* session.ready;
+        const pending = yield* Effect.forkChild(
+          session.client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+            type: "run.interrupt",
+            commandId: CommandId.make("cmd"),
+            threadId: ThreadId.make("thread"),
+            runId: RunId.make("run"),
+            holdQueue: true,
+          }),
+        );
+        const request = yield* awaitRequest(socket, 1);
+        expect(yield* Queue.take(observed)).toBe("stop");
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Exit",
+            requestId: request.id,
+            exit: { _tag: "Success", value: { sequence: 12 } },
+          }),
+        );
+        expect(yield* Fiber.join(pending)).toMatchObject({ sequence: 12 });
+      }),
+  );
+  it.effect("selects once per environment attempt and releases only its own socket", () =>
+    Effect.gen(function* () {
+      const adapted = yield* Queue.unbounded<TestWebSocket>();
+      const sentChanges = yield* Queue.unbounded<void>();
+      const leases: AbortSignal[] = [];
+      const { factory, sockets } = yield* makeFactory({
+        selectRpcWebSocket(connection, lifetime) {
+          if (connection.environmentId !== PREPARED.environmentId) return undefined;
+          leases.push(lifetime);
+          return (url) => {
+            const socket = new TestWebSocket(url, sentChanges);
+            Queue.offerUnsafe(adapted, socket);
+            return socket as unknown as globalThis.WebSocket;
+          };
+        },
+      });
+      const first = yield* factory.connect(PREPARED);
+      const socket = yield* Queue.take(adapted);
+      expect(socket.url).toBe(`${PREPARED.socketUrl}&frameParts=1`);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* first.ready;
+      expect(yield* first.inboundFrames).toBeGreaterThan(0);
+
+      yield* factory.connect({ ...PREPARED, environmentId: EnvironmentId.make("environment-2") });
+      const other = yield* awaitSocket(sockets);
+      other.open();
+      const second = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const pending = yield* factory.connect(PREPARED);
+          const next = yield* Queue.take(adapted);
+          next.open();
+          yield* awaitRequest(next);
+          next.close(1012, "service restart");
+          expect(yield* Effect.flip(pending.ready)).toMatchObject({ reason: "transport" });
+          expect(next.sent.map((message) => decodeJson(message)).filter(isRpcRequest)).toHaveLength(
+            1,
+          );
+          return next;
+        }),
+      );
+      expect(leases.map((signal) => signal.aborted)).toEqual([false, true]);
+      expect(second.readyState).toBe(TestWebSocket.CLOSED);
+      expect(socket.readyState).toBe(TestWebSocket.OPEN);
+      expect(other.readyState).toBe(TestWebSocket.OPEN);
+      expect(sockets).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not redial through the platform after an adapter throws", () =>
+    Effect.gen(function* () {
+      const leases: AbortSignal[] = [];
+      let calls = 0;
+      const { factory, sockets } = yield* makeFactory({
+        selectRpcWebSocket(_, lifetime) {
+          leases.push(lifetime);
+          return () => {
+            calls++;
+            throw new Error("adapter failed");
+          };
+        },
+      });
+      const failure = yield* factory.connect(PREPARED).pipe(
+        Effect.flatMap((session) => session.ready),
+        Effect.flip,
+        Effect.scoped,
+      );
+      expect(failure).toMatchObject({ reason: "transport" });
+      expect(calls).toBe(1);
+      expect(sockets).toHaveLength(0);
+      expect(leases.map((signal) => signal.aborted)).toEqual([true]);
+    }),
+  );
+
   it.effect.each([
     { established: false, closedWith: { _tag: "ConnectionBlockedError", reason: "unsupported" } },
     {

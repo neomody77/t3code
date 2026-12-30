@@ -59,6 +59,12 @@ export const providerClients = makeProviderClientRegistry([
   acpRegistryClient,
 ]);
 
+const DISALLOWED_MODEL_SLUG_PATTERN = /^(?:agy-cli(?:\/|$)|antigravity\/)/i;
+
+export function isDisallowedModelSlug(slug: string | null | undefined): boolean {
+  return typeof slug === "string" && DISALLOWED_MODEL_SLUG_PATTERN.test(slug.trim());
+}
+
 export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;
 }

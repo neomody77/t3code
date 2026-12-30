@@ -1,6 +1,8 @@
+import { bindDiagnostics } from "../diagnostics.ts";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   type ServerConfig,
   type ServerConfigStreamEvent,
   WsSubscribeServerConfigRpc,
@@ -51,9 +53,16 @@ import {
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
 
+// Bridge an imperative settings action to the exact socket selected by the supervisor.
+function diagnosticCall(client: WsRpcProtocolClient): Parameters<typeof bindDiagnostics>[2] {
+  return (input, signal) =>
+    Effect.runPromise(client[WS_METHODS.serverClientDiagnostics](input), { signal });
+}
+
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
 export interface RpcSession {
+  readonly activateDiagnostics?: () => () => void;
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
   readonly subscribeServerConfig: (
@@ -66,7 +75,35 @@ export interface RpcSession {
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
+function commandOperation(payload: unknown) {
+  if (!payload || typeof payload !== "object" || !("type" in payload)) return;
+  switch (payload.type) {
+    case "message.dispatch": {
+      const mode = "dispatchMode" in payload && payload.dispatchMode;
+      return mode && typeof mode === "object" && "type" in mode && mode.type === "steer_active"
+        ? ("steer" as const)
+        : ("message" as const);
+    }
+    case "queued-message.promote-to-steer":
+      return "promote" as const;
+    case "run.interrupt":
+      return "stop" as const;
+    default:
+      return;
+  }
+}
+
 export interface RpcSessionOptions {
+  /** Successful local protocol send, not an acknowledgement of persistence or execution. */
+  readonly onCommandSent?: (
+    connection: PreparedConnection,
+    operation: NonNullable<ReturnType<typeof commandOperation>>,
+  ) => void;
+  /** Select once per attempt. Return undefined only before dispatch to use the platform socket. */
+  readonly selectRpcWebSocket?: (
+    connection: PreparedConnection,
+    lifetime: AbortSignal,
+  ) => typeof Socket.WebSocketConstructor.Service | undefined;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -241,8 +278,26 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
     let inboundFrames = 0;
+    let adapted = false;
+    let reports: ReturnType<typeof bindDiagnostics> | undefined;
+    const closeReports = () => {
+      reports?.close();
+      reports = undefined;
+    };
+    yield* Effect.addFinalizer(() => Effect.sync(closeReports));
+    const select = options.selectRpcWebSocket;
+    const lifetime = select
+      ? yield* Effect.acquireRelease(
+          Effect.sync(() => new AbortController()),
+          (controller) => Effect.sync(() => controller.abort()),
+        )
+      : undefined;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
-      const socket = webSocketConstructor(url, options);
+      const adapter = lifetime && select?.(connection, lifetime.signal);
+      const construct = adapter ?? webSocketConstructor;
+      const socket = construct(url, options);
+      adapted = !!adapter;
+      socket.addEventListener("close", closeReports);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
       });
@@ -280,7 +335,29 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           send: (clientId, request, transferables) =>
             request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)
               ? Effect.void
-              : protocol.send(clientId, request, transferables),
+              : (options.onCommandSent || reports) &&
+                  request._tag === "Request" &&
+                  (request.tag === ORCHESTRATION_V2_WS_METHODS.dispatchCommand ||
+                    request.tag === ORCHESTRATION_V2_WS_METHODS.subscribeShell ||
+                    request.tag === ORCHESTRATION_V2_WS_METHODS.subscribeThread)
+                ? Effect.tap(protocol.send(clientId, request, transferables), () =>
+                    Effect.sync(() => {
+                      try {
+                        if (request.tag !== ORCHESTRATION_V2_WS_METHODS.dispatchCommand) {
+                          reports?.record("sync");
+                          return;
+                        }
+                        const operation = commandOperation(request.payload);
+                        if (operation) {
+                          reports?.record(operation);
+                          options.onCommandSent?.(connection, operation);
+                        }
+                      } catch {
+                        // Diagnostics must never turn an already sent command into a failure.
+                      }
+                    }),
+                  )
+                : protocol.send(clientId, request, transferables),
         })),
       ),
     ).pipe(
@@ -534,6 +611,20 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
 
     return {
       client: protocolClient,
+      activateDiagnostics: () => {
+        if (Deferred.isDoneUnsafe(disconnected)) return closeReports;
+        const route = adapted
+          ? "rtc"
+          : connection.closeTransport
+            ? "tailcat"
+            : connection.socketUrl.startsWith("wss:")
+              ? "wss"
+              : connection.socketUrl.startsWith("ws:")
+                ? "ws"
+                : "unknown";
+        reports = bindDiagnostics(connection.environmentId, route, diagnosticCall(protocolClient));
+        return closeReports;
+      },
       initialConfig,
       subscribeServerConfig,
       ready: initialConfig.pipe(Effect.asVoid),

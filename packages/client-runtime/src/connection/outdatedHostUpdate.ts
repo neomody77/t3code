@@ -64,15 +64,18 @@ const reachOutdatedHost = Effect.fn("clientRuntime.connection.reachOutdatedHost"
   if (entry === undefined) {
     return yield* new EnvironmentRegistry.EnvironmentNotRegisteredError({ environmentId });
   }
-  const { prepared, descriptor } = yield* Effect.firstSuccessOf(
-    usableRoutes(entry).map((route) => resolver.prepareForUpdate(routeEntry(entry, route))),
+  const { prepared, descriptor } = yield* Effect.acquireRelease(
+    Effect.firstSuccessOf(
+      usableRoutes(entry).map((route) => resolver.prepareForUpdate(routeEntry(entry, route))),
+    ),
+    ({ prepared }) => prepared.closeTransport ?? Effect.void,
   );
   return { entry, prepared, descriptor };
 });
 
 // The normal session cannot read config from a host behind the protocol gate.
 export const describeOutdatedHost = (environmentId: EnvironmentId) =>
-  reachOutdatedHost(environmentId).pipe(Effect.map(({ descriptor }) => descriptor));
+  Effect.scoped(reachOutdatedHost(environmentId).pipe(Effect.map(({ descriptor }) => descriptor)));
 
 /**
  * The normal session refuses to open against such a host, so this opens a bare
@@ -251,6 +254,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     yield* switchBackOn;
     return { ...result, targetVersion: resumed.value.serverVersion };
   },
+  Effect.scoped,
 );
 
 function isCompatibleDescriptor(descriptor: ExecutionEnvironmentDescriptor): boolean {

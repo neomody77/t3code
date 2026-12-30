@@ -3,7 +3,10 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
+
+import { subagentForItem } from "./itemSupport.ts";
 
 export type ThreadHistoryMeta = {
   readonly historyCursor: string | null;
@@ -41,7 +44,45 @@ export function clearActiveHistoryLoading(
 }
 
 function projectedItemKey(row: OrchestrationV2ProjectedTurnItem): string {
-  return `${row.sourceThreadId}:${row.sourceItemId}`;
+  return JSON.stringify([row.sourceThreadId, row.sourceItemId]);
+}
+
+// While an older page is in flight the stream can update a task, but its card
+// may still be below the partial timeline's watermark.
+function refreshNativeCard(
+  projection: OrchestrationV2ThreadProjection,
+  row: OrchestrationV2ProjectedTurnItem,
+): OrchestrationV2ProjectedTurnItem {
+  const { item } = row;
+  if (
+    item.type !== "subagent" ||
+    item.origin !== "provider_native" ||
+    row.sourceThreadId !== projection.thread.id ||
+    item.threadId !== projection.thread.id
+  )
+    return row;
+  const task = subagentForItem(projection, item);
+  if (!task || DateTime.toEpochMillis(task.updatedAt) <= DateTime.toEpochMillis(item.updatedAt))
+    return row;
+  const { canStop: _old, ...card } = item;
+  const { title, prompt, result, status, startedAt, completedAt, updatedAt, canStop } = task;
+  return {
+    ...row,
+    item: {
+      ...card,
+      title,
+      prompt,
+      result,
+      status,
+      startedAt,
+      completedAt,
+      updatedAt,
+      ...(task.progress === undefined ? {} : { progress: task.progress }),
+      ...(task.activitySteps === undefined ? {} : { activitySteps: task.activitySteps }),
+      ...(canStop === undefined ? {} : { canStop }),
+      ...(task.background === undefined ? {} : { background: task.background }),
+    },
+  };
 }
 
 function renumberVisible(
@@ -143,6 +184,7 @@ export function mergeOlderHistoryIntoProjection(
           continue;
         row = { ...row, item: currentItem };
       }
+      row = refreshNativeCard(projection, row);
       // A rollback can arrive before a history page for rows outside the loaded window.
       if (row.item.runId !== null && rolledBackRuns.has(row.item.runId)) continue;
     }
@@ -207,8 +249,13 @@ export function mergeOlderSubagentsIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   olderSubagents: ReadonlyArray<OrchestrationV2Subagent> | undefined,
 ): OrchestrationV2ThreadProjection {
+  if (!olderSubagents?.length) return projection;
   const held = new Set(projection.subagents.map((agent) => agent.id));
-  const added = olderSubagents?.filter((agent) => !held.has(agent.id)) ?? [];
+  const added = olderSubagents.filter((agent) => {
+    if (agent.threadId !== projection.thread.id || held.has(agent.id)) return false;
+    held.add(agent.id);
+    return true;
+  });
   if (added.length === 0) return projection;
   return { ...projection, subagents: [...added, ...projection.subagents] };
 }

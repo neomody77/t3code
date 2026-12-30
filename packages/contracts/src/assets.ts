@@ -56,6 +56,9 @@ export const AssetResource = Schema.Union([
     itemId: TurnItemId,
     index: NonNegativeInt,
   }),
+  Schema.TaggedStruct("thread-export", {
+    threadId: ThreadId,
+  }),
   Schema.TaggedStruct("project-favicon", {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
     // Cache-key hint only; the project projection supplies the authoritative path.
@@ -229,7 +232,9 @@ export class AssetWorkspaceAssetInspectionError extends Schema.TaggedError<Asset
   override get message(): string {
     return this.resource._tag === "media-file"
       ? "Failed to inspect the media file."
-      : "Failed to inspect the workspace asset.";
+      : this.resource._tag === "thread-export"
+        ? "Failed to export the thread."
+        : "Failed to inspect the workspace asset.";
   }
 }
 
@@ -246,7 +251,9 @@ export class AssetWorkspaceAssetNotFoundError extends Schema.TaggedError<AssetWo
       ? "Media file was not found."
       : this.resource._tag === "tool-output-image"
         ? "Tool output image was not found."
-        : "Workspace asset was not found.";
+        : this.resource._tag === "thread-export"
+          ? "Thread was not found."
+          : "Workspace asset was not found.";
   }
 }
 

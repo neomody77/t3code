@@ -388,6 +388,29 @@ export function runAtomCommand<W, A, E>(
   );
 }
 
+export function waitForAtomValue<A>(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly atom: Atom.Atom<A>;
+  readonly predicate: (value: A) => boolean;
+  readonly timeoutMs: number;
+}): Promise<boolean> {
+  const { registry, atom, predicate, timeoutMs } = input;
+  if (predicate(registry.get(atom))) return Promise.resolve(true);
+  let unsubscribe: (() => void) | undefined;
+  return Effect.runPromise(
+    Effect.callback<boolean>((resume) => {
+      const check = (value: A) => {
+        if (predicate(value)) resume(Effect.succeed(true));
+      };
+      unsubscribe = registry.subscribe(atom, check);
+      check(registry.get(atom));
+    }).pipe(
+      Effect.timeoutOrElse({ duration: timeoutMs, orElse: () => Effect.succeed(false) }),
+      Effect.ensuring(Effect.sync(() => unsubscribe?.())),
+    ),
+  );
+}
+
 export function mapAtomCommandResult<A, E, B>(
   result: AtomCommandResult<A, E>,
   map: (value: A) => B,

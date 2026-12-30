@@ -137,12 +137,19 @@ describe("threadHistoryMerge", () => {
 
   it("adds older subagent records and keeps the newer record of one already held", () => {
     const subagent = (id: string, model: string) =>
-      ({ id, model, status: "completed" }) as unknown as OrchestrationV2Subagent;
+      ({
+        id,
+        threadId: v2ThreadId,
+        model,
+        status: "completed",
+      }) as unknown as OrchestrationV2Subagent;
     const live = subagent("agent-live", "claude-sonnet-live");
     const projection = { ...v2Projection, subagents: [live] };
     const merged = mergeOlderSubagentsIntoProjection(projection, [
       subagent("agent-old", "claude-haiku-4-5-20251001"),
       subagent("agent-live", "claude-sonnet-stale"),
+      subagent("agent-old", "duplicate"),
+      { ...subagent("other", "unrelated"), threadId: "parent" as typeof v2ThreadId },
     ]);
     expect(merged.subagents.map((agent) => [agent.id, agent.model])).toEqual([
       ["agent-old", "claude-haiku-4-5-20251001"],

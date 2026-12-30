@@ -4,12 +4,14 @@ import * as Option from "effect/Option";
 
 import {
   BearerConnectionProfile,
+  TailcatConnectionProfile,
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
 import {
+  connectionRouteAddress,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabel,
@@ -26,6 +28,7 @@ import {
   upsertRoute,
   usableRoutes,
 } from "./routes.ts";
+import { tailcatConnectionId } from "./tailcat.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 
@@ -471,5 +474,62 @@ describe("learned routes", () => {
     });
     expect(moved).not.toBeNull();
     expect(profileOf(moved![0]!)).toMatchObject({ httpBaseUrl: "https://desk.local:3773/" });
+  });
+
+  it("keeps multiple distinct Tailcat routes and exposes only non-secret hints", () => {
+    const idA = tailcatConnectionId(ENVIRONMENT_ID, 3773, "tcFirstRouteSecret");
+    const idB = tailcatConnectionId(ENVIRONMENT_ID, 3773, "tcSecondRouteSecret");
+    const routeA: ConnectionRoute = {
+      target: new BearerConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        connectionId: idA,
+      }),
+      profile: Option.some(
+        new TailcatConnectionProfile({
+          connectionId: idA,
+          environmentId: ENVIRONMENT_ID,
+          label: "Desk",
+          remotePort: 3773,
+          endpointHint: "derp-sgp.example.test",
+        }),
+      ),
+    };
+    const routeB: ConnectionRoute = {
+      target: new BearerConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        connectionId: idB,
+      }),
+      profile: Option.some(
+        new TailcatConnectionProfile({
+          connectionId: idB,
+          environmentId: ENVIRONMENT_ID,
+          label: "Desk",
+          remotePort: 3773,
+        }),
+      ),
+    };
+    const legacy: ConnectionRoute = {
+      target: new BearerConnectionTarget({
+        environmentId: ENVIRONMENT_ID,
+        label: "Desk",
+        connectionId: `tailcat:${ENVIRONMENT_ID}:3773`,
+      }),
+      profile: Option.some(
+        new TailcatConnectionProfile({
+          connectionId: `tailcat:${ENVIRONMENT_ID}:3773`,
+          environmentId: ENVIRONMENT_ID,
+          label: "Desk",
+          remotePort: 3773,
+        }),
+      ),
+    };
+
+    const combined = upsertRoute([routeA], routeB);
+    expect(combined.map((route) => connectionRouteId(route.target))).toEqual([idB, idA]);
+    expect(connectionRouteAddress(routeA)).toMatch(/^derp-sgp\.example\.test · [0-9a-f]{6}$/);
+    expect(connectionRouteAddress(routeB)).toMatch(/^port 3773 · [0-9a-f]{6}$/);
+    expect(connectionRouteAddress(legacy)).toBeNull();
   });
 });

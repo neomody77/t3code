@@ -13,6 +13,8 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { ConnectionTransientError } from "../connection/model.ts";
+import { translatableDetail } from "../errors/translatable.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
@@ -55,6 +57,16 @@ export type PersistedAttachmentVerification =
   | { readonly status: "missing" }
   | { readonly status: "failed"; readonly error: unknown };
 
+function attachmentRpcFailure(cause: Cause.Cause<unknown>): unknown {
+  if (Cause.hasInterruptsOnly(cause)) {
+    return new ConnectionTransientError({
+      reason: "transport",
+      ...translatableDetail(msg("Connection interrupted while uploading attachment.")),
+    });
+  }
+  return Cause.squash(cause);
+}
+
 export function verifyPersistedAttachmentUpload<A, E>(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly createAssetUrl: (query: {
@@ -80,7 +92,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     Effect.matchCause({
       onSuccess: (): PersistedAttachmentVerification => ({ status: "verified" }),
       onFailure: (cause): PersistedAttachmentVerification => {
-        const error = Cause.squash(cause);
+        const error = attachmentRpcFailure(cause);
         return isAssetAttachmentNotFoundFailure(error)
           ? { status: "missing" }
           : { status: "failed", error };
@@ -153,7 +165,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           status: "failed",
           step: "mint",
           attachmentId: null,
-          error: Cause.squash(minted.cause),
+          error: attachmentRpcFailure(minted.cause),
         } as const;
       }
       const attachmentId = minted.value.attachmentId;

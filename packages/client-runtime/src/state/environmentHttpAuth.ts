@@ -13,6 +13,7 @@ import { FetchHttpClient, type HttpMethod } from "effect/http";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
+import { primaryReadEnvironment } from "../connection/dataChannel.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
@@ -236,7 +237,14 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
         input.timeoutMs,
         withEnvironmentRequestInit(
           authorization,
-          input.requestInit,
+          authorization === null &&
+            input.method === "GET" &&
+            input.prepared.target._tag === "PrimaryConnectionTarget"
+            ? Object.assign(
+                { [primaryReadEnvironment]: input.prepared.environmentId },
+                input.requestInit ?? {},
+              )
+            : input.requestInit,
           input.request({ client, headers }),
         ),
       ).pipe(Effect.result);

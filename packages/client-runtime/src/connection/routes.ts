@@ -15,6 +15,7 @@ import {
 import { BearerConnectionTarget, type ConnectionTarget } from "./model.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
+import { tailcatConnectionFingerprint } from "./tailcat.ts";
 
 export type ConnectionRouteKind =
   | "relay"
@@ -91,6 +92,7 @@ function directAddressKind(hostname: string, tailscale = false) {
 }
 
 export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind {
+  if (Option.getOrNull(route.profile)?._tag === "TailcatConnectionProfile") return "tailnet";
   switch (route.target._tag) {
     case "RelayConnectionTarget":
       return "relay";
@@ -179,6 +181,8 @@ export function findRouteToSameAddress(
 function routeAddressKey(route: ConnectionRoute): string | null {
   const profile = Option.getOrNull(route.profile);
   switch (profile?._tag) {
+    case "TailcatConnectionProfile":
+      return `tailcat:${profile.connectionId}`;
     case "BearerConnectionProfile":
       return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
     case "SshConnectionProfile":
@@ -192,6 +196,8 @@ const T3_CONNECT_NAME = "T3 Connect";
 
 /** The route's label in English. Display sites use `connectionRouteLabelText`. */
 export function connectionRouteLabel(route: ConnectionRoute): string {
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- Tailcat is the transport's product name.
+  if (Option.getOrNull(route.profile)?._tag === "TailcatConnectionProfile") return "Tailcat";
   switch (connectionRouteKind(route)) {
     case "relay":
       return T3_CONNECT_NAME;
@@ -238,6 +244,13 @@ export function connectionRouteAddress(route: ConnectionRoute): string | null {
     const profile = Option.getOrNull(route.profile);
     return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;
   }
+  const profile = Option.getOrNull(route.profile);
+  if (profile?._tag === "TailcatConnectionProfile") {
+    const fp = tailcatConnectionFingerprint(profile.connectionId);
+    const hint = profile.endpointHint?.trim();
+    if (hint) return fp ? `${hint} · ${fp.slice(0, 6)}` : hint;
+    return fp ? `port ${profile.remotePort} · ${fp.slice(0, 6)}` : null;
+  }
   return routeHttpBaseUrl(route);
 }
 
@@ -267,6 +280,8 @@ export function mergeLearnedRoutes(input: {
     return null;
   }
   const activeProfile = Option.getOrNull(input.activeRoute.profile);
+  // Tailcat credentials stay inside its encrypted transport, including learned routes.
+  if (activeProfile?._tag === "TailcatConnectionProfile") return null;
   const authorization =
     active._tag === "RelayConnectionTarget" ||
     (activeProfile?._tag === "BearerConnectionProfile" &&

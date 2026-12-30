@@ -87,6 +87,15 @@ export class ConnectionRegistrationStore extends Context.Service<
 export class EnvironmentCacheStore extends Context.Service<
   EnvironmentCacheStore,
   {
+    readonly queuedPromotions?: {
+      readonly load: (
+        environmentId: EnvironmentId,
+      ) => Effect.Effect<Option.Option<string>, ConnectionPersistenceError>;
+      readonly save: (
+        environmentId: EnvironmentId,
+        payload: string | null,
+      ) => Effect.Effect<void, ConnectionPersistenceError>;
+    };
     readonly loadShell: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<CachedShellSnapshot>, ConnectionPersistenceError>;

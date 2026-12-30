@@ -238,6 +238,48 @@ describe("quietThreadAtom", () => {
 describe("timelineVisibleTurnItemsAtom", () => {
   const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
 
+  it("publishes only the delta crossing newer work, then holds the timeline again", () => {
+    const tool: OrchestrationV2TurnItem = {
+      ...assistant,
+      id: TurnItemId.make("agent"),
+      type: "dynamic_tool",
+      toolName: "Agent",
+      input: { run_in_background: false },
+      ordinal: 2,
+      startedAt: later,
+      updatedAt: later,
+    };
+    const toolRow = { ...withItem(tool).visibleTurnItems[0]!, position: 1 };
+    const state = (text: string, ms: number) => {
+      const projection = withItem({
+        ...assistant,
+        text,
+        updatedAt: DateTime.add(v2Now, { milliseconds: ms }),
+      });
+      return AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some<OrchestrationV2ThreadProjection>({
+          ...projection,
+          visibleTurnItems: [...projection.visibleTurnItems, { ...toolRow }],
+        }),
+      });
+    };
+    const stateAtom = Atom.make(state("a", 0));
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const timeline = details.timelineVisibleTurnItemsAtom(ref);
+    const registry = AtomRegistry.make();
+    registry.mount(timeline);
+    const first = registry.get(timeline);
+    registry.set(stateAtom, state("ab", 1000));
+    expect(registry.get(timeline)).toBe(first);
+    registry.set(stateAtom, state("abc", 1001));
+    const resumed = registry.get(timeline);
+    expect(resumed).not.toBe(first);
+    registry.set(stateAtom, state("abcd", 1002));
+    expect(registry.get(timeline)).toBe(resumed);
+    registry.dispose();
+  });
+
   it("holds through streamed assistant text while the message reads its own text", () => {
     const stateAtom = Atom.make(
       AsyncResult.success({

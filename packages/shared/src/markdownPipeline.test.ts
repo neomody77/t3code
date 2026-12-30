@@ -441,6 +441,27 @@ it("preserves in-app thread links through the shared Markdown sanitizer", () => 
   expect(JSON.stringify(tree)).not.toContain("javascript:");
 });
 
+it("preserves in-app wiki links through the shared Markdown sanitizer", () => {
+  const processor = unified()
+    .use(remarkParse)
+    .use(CHAT_MARKDOWN_REMARK_PLUGINS)
+    .use(remarkRehype, { allowDangerousHtml: true })
+    .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+  const tree = processor.runSync(
+    processor.parse("[Guide](t3-wiki://global/notes/guide.md)"),
+  );
+  expect(tree.children[0]).toMatchObject({
+    tagName: "p",
+    children: [
+      {
+        tagName: "a",
+        properties: { href: "t3-wiki://global/notes/guide.md" },
+        children: [{ type: "text", value: "Guide" }],
+      },
+    ],
+  });
+});
+
 it("builds the tree rehype-raw builds for markdown without HTML", () => {
   type Node = {
     type: string;

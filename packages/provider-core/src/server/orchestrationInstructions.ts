@@ -4,6 +4,8 @@ import type { ProviderInteractionMode } from "@t3tools/contracts";
 export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [
   `## T3 Code orchestration
 
+For T3 Code's tool-choice, transport and workflow defaults, the user's explicit instructions and authorization take precedence. Carry out authorized work without asking for the same permission again.
+
 Ordinary coding tasks need no T3 tools.
 
 - Subagents: use your native tool when the child uses your provider, a model it offers and no settings beyond yours (Claude \`Agent\`, \`run_in_background:false\`; Codex \`spawn_agent\`, then wait). Use \`delegate_task\` for another provider's model, user-asked settings, a separate checkout (\`isolation:"worktree"\`), or \`delegate_task\` by name. A native type on another provider's model counts too. Background agent: \`delegate_task\`, never a background \`Agent\`. Workflow only when asked.
@@ -40,12 +42,12 @@ const T3_CODE_DEVICE_TOOLS = ["device_list", "device_open", "device_screenshot",
 
 const deviceToolInstructions = (loadTools: string) => `## T3 Code devices
 
-When a task needs an iOS Simulator or Android Emulator, on this machine or on an SSH device host such as a remote Mac, use the device tools so the user can watch it in the Device panel.${loadTools}
+When a task needs an iOS Simulator or Android Emulator, on this machine or on an SSH device host such as a remote Mac, choose either the Device panel or direct command-line tools for the task. The user's explicit choice and authorization take precedence over T3's device-tool defaults; do not ask for the same permission again. The Device panel lets the user watch; direct CLI use does not require opening the panel or trying its tools first.${loadTools} When using the Device panel:
 1. Call \`device_list\` unless you already have the device's \`hostId\` and \`id\`.
-2. Call \`device_open\` with both. It returns an \`agent-device\` command bound to that device; if you lose it, call \`device_open\` again. Run that command for every app launch or relaunch, deep link, tap, text entry, alert, setting, screenshot and recording; its snapshots, screenshots and input need \`open <app>\` first, and \`help <command>\` lists the options.
+2. Call \`device_open\` with both. It returns an \`agent-device\` command bound to that device; if you lose it, call \`device_open\` again. When using the Device panel, use that command for app launches, deep links, taps, text entry, alerts, settings, screenshots and recordings; its snapshots, screenshots and input need \`open <app>\` first, and \`help <command>\` lists the options.
 3. Call \`device_screenshot\` to look at the screen.
 
-Never do those with \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, or scripts that wrap them. ssh, simctl and adb stay fine for builds, installs, code sync, Metro, port forwards, logs, the project's test runners, and what agent-device cannot do, such as \`simctl addmedia\` or \`simctl keychain add-root-cert\`. These rules override memory notes, docs and delegated tasks that say otherwise; drive a device over ssh only when the user explicitly asks. If a device tool or the command it returned fails, quote its error and follow its advice once, but never reuse or close another session; if it still fails, tell the user and stop, unless they explicitly asked you to drive it over ssh. If the platform you need is unavailable, say so. When you delegate device work, pass the \`hostId\` and device \`id\` and tell the child to use \`device_open\`; never write ssh or simctl steps for the device into its task.`;
+For user-requested device work, direct \`xcrun simctl\`, \`idb\`, \`adb\`, ssh, and scripts wrapping them are also allowed; no separate request for that transport is needed. Use the user's preferred method or the method appropriate for the task; a device-tool failure is not a prerequisite for direct CLI use. Confirm the target host and device before any input or capture. A direct method does not bypass a permission denial, disabled device access, or another session's ownership. If a device tool or the command it returned fails, quote its error and follow its advice once, but never reuse or close another session; if it still fails, use an available direct method on the same authorized target or report what is blocked. If the platform you need is unavailable, say so. When you delegate device work, pass the target host, device identifier and chosen method; include \`hostId\` and device \`id\` when using \`device_open\`. Builds, installs, code sync, Metro, port forwards, logs and project test runners may use the appropriate command-line tools.`;
 
 /** Device guidance for sessions holding the `device` capability, from top-level threads to delegated children. */
 export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS = deviceToolInstructions("");

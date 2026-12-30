@@ -1656,6 +1656,64 @@ describe("environment shell cold start", () => {
     }),
   );
 
+  it.effect(
+    "keeps cached rows syncing through a bounded replay fallback and concurrent writes",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeColdStart(RECENT_ORIGIN);
+        const resume = yield* Queue.take(h.subscriptions);
+        expect(resume.input).toMatchObject({
+          afterSequence: CACHED_SEQUENCE,
+          httpSnapshotFallback: true,
+        });
+        yield* Queue.offer(resume.events, { kind: "snapshot-required" });
+        const fresh = yield* Queue.take(h.subscriptions);
+        expect(fresh.input).toMatchObject({ afterSequence: HTTP_SEQUENCE });
+        expect(fresh.input).not.toHaveProperty("httpSnapshotFallback");
+        expect((yield* SubscriptionRef.get(h.shellState)).status).toBe("synchronizing");
+        expect(yield* Ref.get(h.httpLoads)).toBe(1);
+
+        // Another burst between HTTP and WS may exceed the server's replay budget again.
+        // A fresh HTTP cursor accepts a socket snapshot rather than restarting HTTP in a loop.
+        yield* Queue.offer(fresh.events, {
+          kind: "snapshot",
+          snapshot: {
+            ...v2ShellSnapshot,
+            snapshotSequence: HTTP_SEQUENCE + 65,
+            threads: [{ ...v2ThreadShell, title: "snapshot after another burst" }],
+          },
+        });
+        const snapshotState = yield* SubscriptionRef.changes(h.shellState).pipe(
+          Stream.filter((state) =>
+            Option.exists(
+              state.snapshot,
+              (snapshot) => snapshot.snapshotSequence === HTTP_SEQUENCE + 65,
+            ),
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+        expect(snapshotState.status).toBe("synchronizing");
+        yield* Queue.offerAll(fresh.events, [
+          {
+            kind: "thread.updated",
+            sequence: HTTP_SEQUENCE + 66,
+            location: "active",
+            thread: { ...v2ThreadShell, title: "write after snapshot" },
+          },
+          { kind: "synchronized" },
+        ]);
+        const live = yield* h.liveAt(HTTP_SEQUENCE + 66);
+        expect(Option.getOrThrow(live.snapshot).threads[0]?.title).toBe("write after snapshot");
+        expect(yield* Ref.get(h.httpLoads)).toBe(1);
+        yield* h.reconnect;
+        expect((yield* Queue.take(h.subscriptions)).input).toMatchObject({
+          afterSequence: HTTP_SEQUENCE + 66,
+          httpSnapshotFallback: true,
+        });
+      }),
+  );
+
   it.effect("reloads over HTTP when the server answers a resume with snapshot-required", () =>
     Effect.gen(function* () {
       const h = yield* makeColdStart(RECENT_ORIGIN);

@@ -1,6 +1,7 @@
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
+import type * as Effect from "effect/Effect";
 
 import { MarkedText } from "../errors/translatable.ts";
 
@@ -172,6 +173,8 @@ export interface PreparedConnection {
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /** Owned by the connection lease; never persisted with the profile. */
+  readonly closeTransport?: Effect.Effect<void>;
 }
 
 export type SupervisorConnectionPhase =

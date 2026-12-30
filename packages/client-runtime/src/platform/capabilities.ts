@@ -6,9 +6,58 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import type * as Option from "effect/Option";
 
-import type { ConnectionAttemptError } from "../connection/model.ts";
+import { ConnectionBlockedError, type ConnectionAttemptError } from "../connection/model.ts";
+import { msg } from "gt-i18n";
+import { translatableDetail } from "../errors/translatable.ts";
+
+export type ConnectionActivityStatus = "active" | "suspended";
+
+export class ConnectionActivity extends Context.Reference<{
+  readonly status: Effect.Effect<ConnectionActivityStatus>;
+  /** Emits the current state on subscription, then subsequent changes. */
+  readonly changes: Stream.Stream<ConnectionActivityStatus>;
+}>("@t3tools/client-runtime/platform/capabilities/ConnectionActivity", {
+  defaultValue: () => ({ status: Effect.succeed("active"), changes: Stream.make("active") }),
+}) {}
+
+export interface TailcatTransport {
+  readonly httpBaseUrl: string;
+  readonly close: Effect.Effect<void>;
+}
+
+export class TailcatGateway extends Context.Reference<{
+  readonly open: (input: {
+    readonly connectionId: string;
+    readonly remotePort: number;
+    readonly address?: string;
+  }) => Effect.Effect<TailcatTransport, ConnectionAttemptError>;
+  readonly saveAddress: (
+    connectionId: string,
+    address: string,
+  ) => Effect.Effect<void, ConnectionAttemptError>;
+  readonly removeAddress: (connectionId: string) => Effect.Effect<void>;
+  /** Returns a non-secret display hint (such as DERP host or region), never the raw address. */
+  readonly describeAddress?: (address: string) => Effect.Effect<string | null | undefined>;
+}>("@t3tools/client-runtime/platform/capabilities/TailcatGateway", {
+  defaultValue: () => ({
+    open: () =>
+      Effect.fail(
+        new ConnectionBlockedError({
+          reason: "unsupported",
+          ...translatableDetail(
+            msg(
+              "Tailcat is unavailable in this app build. Install a build with the Tailcat native module.",
+            ),
+          ),
+        }),
+      ),
+    saveAddress: () => Effect.void,
+    removeAddress: () => Effect.void,
+  }),
+}) {}
 
 export interface PreparedSshEnvironment {
   readonly bootstrap: DesktopSshEnvironmentBootstrap;

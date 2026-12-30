@@ -63,6 +63,57 @@ describe("thread workflows", () => {
     ).toBe(expected);
   });
 
+  it("blocks steering with attachments when the session disables attachment steering", () => {
+    const makeProjection = (activeSteeringAcceptsAttachments: boolean | undefined) =>
+      ({
+        thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+        runs: [{ id: "active", status: "running", providerThreadId: "provider-thread" }],
+        providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
+        providerSessions: [
+          {
+            id: "session",
+            status: "running",
+            capabilities: {
+              turns: {
+                supportsActiveSteering: true,
+                ...(activeSteeringAcceptsAttachments === undefined
+                  ? {}
+                  : { activeSteeringAcceptsAttachments }),
+              },
+            },
+          },
+        ],
+        messages: [],
+      }) as unknown as OrchestrationV2ThreadProjection;
+
+    const disallowed = makeProjection(false);
+    expect(
+      threadCanSteer(disallowed, {
+        compactCommandIsActive: false,
+        compactionRunning: false,
+        activeRunId: disallowed.runs[0]!.id,
+      }),
+    ).toBe(true);
+    expect(
+      threadCanSteer(disallowed, {
+        compactCommandIsActive: false,
+        compactionRunning: false,
+        activeRunId: disallowed.runs[0]!.id,
+        hasAttachments: true,
+      }),
+    ).toBe(false);
+
+    const allowed = makeProjection(true);
+    expect(
+      threadCanSteer(allowed, {
+        compactCommandIsActive: false,
+        compactionRunning: false,
+        activeRunId: allowed.runs[0]!.id,
+        hasAttachments: true,
+      }),
+    ).toBe(true);
+  });
+
   it("skips message history classification when no runs are queued", () => {
     let metadataReads = 0;
     const message = {
@@ -186,7 +237,37 @@ describe("thread workflows", () => {
     ]);
     expect(state.activeRun?.id).toBe("active");
     expect(state.canPromoteToSteer).toBe(true);
+    expect(state.activeSteeringAcceptsAttachments).toBe(true);
     expect(state.canSendNow).toBe(false);
+  });
+
+  it("reports when active steering rejects attachments", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [
+        { id: "active", status: "running", activeAttemptId: "attempt", ordinal: 1 },
+        { id: "queued", status: "queued", userMessageId: "message", ordinal: 2 },
+      ],
+      attempts: [{ id: "attempt", runId: "active", status: "running", providerTurnId: "turn" }],
+      messages: [{ id: "message", text: "With file", attachments: [{ id: "a1" }] }],
+      providerThreads: [{ id: "provider-thread", appThreadId: "thread", providerSessionId: "session" }],
+      providerTurns: [{ id: "turn", runAttemptId: "attempt", status: "running" }],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: {
+            turns: {
+              ...capabilities({ queued: true, steer: true }).turns,
+              activeSteeringAcceptsAttachments: false,
+            },
+          },
+        },
+      ],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(true);
+    expect(state.activeSteeringAcceptsAttachments).toBe(false);
   });
 
   it.each(["completed", "interrupted", "cancelled", "failed"])(
@@ -355,6 +436,35 @@ describe("thread workflows", () => {
       ["still-queued", "Wait longer"],
     ]);
   });
+
+  it.each([
+    [true, undefined, null, true],
+    [false, undefined, null, false],
+    [true, undefined, "omitted-turn", false],
+    [true, "completed", "turn", false],
+    [true, "interrupted", "turn", false],
+  ] as const)(
+    "accepts a parked steer only before the active attempt's turn arrives (capability=%s, turn=%s, id=%s)",
+    (steer, status, providerTurnId, expected) => {
+      const state = deriveThreadQueueWorkflowState({
+        thread: { id: "thread", activeProviderThreadId: "pt" },
+        runs: [
+          { id: "run", status: "running", activeAttemptId: "attempt", providerThreadId: "pt" },
+        ],
+        attempts: [{ id: "attempt", runId: "run", status: "running", providerTurnId }],
+        messages: [],
+        providerThreads: [{ id: "pt", providerSessionId: "session" }],
+        providerSessions: [
+          { id: "session", status: "running", capabilities: capabilities({ steer }) },
+        ],
+        providerTurns: [
+          { runAttemptId: "old-attempt", status: "completed" },
+          ...(status === undefined ? [] : [{ runAttemptId: "attempt", status }]),
+        ],
+      } as never);
+      expect(state.canPromoteToSteer).toBe(expected);
+    },
+  );
 
   it.each(["preparing", "starting", "waiting"] as const)(
     "defers steering during setup and blocks it while waiting (%s)",

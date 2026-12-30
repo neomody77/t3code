@@ -40,7 +40,24 @@ export class SshConnectionProfile extends Schema.TaggedClass<SshConnectionProfil
   },
 ) {}
 
-export const ConnectionProfile = Schema.Union([BearerConnectionProfile, SshConnectionProfile]);
+export class TailcatConnectionProfile extends Schema.TaggedClass<TailcatConnectionProfile>()(
+  "TailcatConnectionProfile",
+  {
+    ...ConnectionProfileBase,
+    remotePort: Schema.Number.check(
+      Schema.isInt(),
+      Schema.isBetween({ minimum: 1, maximum: 65535 }),
+    ),
+    /** Non-secret DERP region or host hint used to distinguish multiple Tailcat routes. */
+    endpointHint: Schema.optionalKey(Schema.String),
+  },
+) {}
+
+export const ConnectionProfile = Schema.Union([
+  BearerConnectionProfile,
+  SshConnectionProfile,
+  TailcatConnectionProfile,
+]);
 export type ConnectionProfile = typeof ConnectionProfile.Type;
 
 export interface ConnectionRoute {
@@ -97,7 +114,7 @@ export class BearerConnectionRegistration extends Schema.TaggedClass<BearerConne
   "BearerConnectionRegistration",
   {
     target: BearerConnectionTarget,
-    profile: BearerConnectionProfile,
+    profile: Schema.Union([BearerConnectionProfile, TailcatConnectionProfile]),
     credential: ConnectionCredential,
   },
 ) {}

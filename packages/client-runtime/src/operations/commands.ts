@@ -8,6 +8,7 @@ import {
   CheckpointScopeId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
+  OrchestrationV2DispatchCommandError,
   WS_METHODS,
   type ChatAttachment,
   MessageId,
@@ -42,6 +43,13 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { EnvironmentCacheStore } from "../platform/persistence.ts";
+import {
+  forgetPromotion,
+  preparePromotion,
+  promotionOutcome,
+  watchPromotion,
+} from "./queuedPromotions.ts";
 import {
   EnvironmentRpcUnavailableError,
   getInitialServerConfig,
@@ -49,6 +57,8 @@ import {
   request,
 } from "../rpc/client.ts";
 import { repositoryCheckpointScopeIds } from "../state/threadRepositories.ts";
+
+import { recordSendEvent, type SendLogEntry } from "./sendLog.ts";
 
 interface CommandMetadata {
   readonly commandId?: CommandId;
@@ -192,6 +202,7 @@ interface StartThreadBootstrap {
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly manualContinuationOfRunId?: RunId;
+  readonly resumeQueueOnCompletion?: boolean;
   readonly message: {
     readonly messageId: MessageId;
     readonly role: "user";
@@ -206,10 +217,11 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
+  readonly targetRunId?: RunId;
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
-  /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
+  /** Defaults to false: a lost reply does not imply the server rejected the write. */
   readonly resendAfterSocketLoss?: boolean;
 }
 
@@ -268,6 +280,7 @@ export interface ResumeThreadQueueInput extends ThreadCommandInput {
 }
 
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
+  readonly messageId: MessageId;
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
 }
@@ -350,27 +363,75 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
   }
 });
 
-const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(function* (
-  command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+type SendIdentity = Pick<
+  SendLogEntry,
+  "environmentId" | "threadId" | "messageId" | "commandId" | "mode" | "attachmentCount"
+>;
+
+function failureReason(cause: Cause.Cause<unknown>): NonNullable<SendLogEntry["reason"]> {
+  if (Cause.hasInterruptsOnly(cause)) return "interrupted";
+  for (const reason of cause.reasons) {
+    if (reason._tag !== "Fail") continue;
+    const error = reason.error;
+    if (isRpcClientError(error)) return "transport";
+    if (typeof error === "object" && error !== null && "_tag" in error) {
+      if (error._tag === "EnvironmentRpcUnavailableError") return "transport";
+      if (error._tag === "EnvironmentAuthorizationError") return "denied";
+      if (error._tag === "OrchestrationV2DispatchCommandError") return "refused";
+    }
+  }
+  return "unknown";
+}
+
+const sendWithTimeout = Effect.fn("EnvironmentCommands.sendWithTimeout")(function* <
+  A extends { readonly sequence: number },
+  E,
+  R,
+>(
+  send: Effect.Effect<A, E, R>,
   resend: boolean,
+  identity: SendIdentity,
+  stage: "bootstrap" | "dispatch",
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const attempt = dispatch(command).pipe(
-    Effect.timeoutOrElse({
-      duration: MESSAGE_DISPATCH_TIMEOUT,
-      orElse: () =>
-        Effect.fail(
-          new EnvironmentRpcUnavailableError({
-            environmentId: supervisor.target.environmentId,
-            ...translatableMessage(
-              msg("{host} did not confirm the message within 60 seconds.", {
-                host: supervisor.target.label,
-              }),
-            ),
-          }),
-        ),
-    }),
-  );
+  const attempt = Effect.suspend(() => {
+    recordSendEvent({ ...identity, stage });
+    let timedOut = false;
+    return send.pipe(
+      Effect.timeoutOrElse({
+        duration: MESSAGE_DISPATCH_TIMEOUT,
+        orElse: () => {
+          timedOut = true;
+          return Effect.fail(
+            new EnvironmentRpcUnavailableError({
+              environmentId: supervisor.target.environmentId,
+              ...translatableMessage(
+                msg("{host} did not confirm the message within 60 seconds.", {
+                  host: supervisor.target.label,
+                }),
+              ),
+            }),
+          );
+        },
+      }),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          if (Exit.isSuccess(exit)) {
+            // Creating a thread alone does not acknowledge its first message.
+            if (stage === "dispatch")
+              recordSendEvent({ ...identity, stage: "ack", sequence: exit.value.sequence });
+            return;
+          }
+          const reason = timedOut ? "timeout" : failureReason(exit.cause);
+          recordSendEvent({
+            ...identity,
+            stage: reason === "denied" || reason === "refused" ? "rejected" : "unconfirmed",
+            reason,
+          });
+        }),
+      ),
+    );
+  });
   return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
 });
 
@@ -612,6 +673,23 @@ export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (
   });
 });
 
+export interface SetThreadTagInput extends ThreadCommandInput {
+  readonly tag: string;
+  readonly tagged: boolean;
+}
+
+export const setThreadTag = Effect.fn("EnvironmentCommands.setThreadTag")(function* (
+  input: SetThreadTagInput,
+) {
+  return yield* dispatch({
+    type: "thread.tag.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    tag: input.tag,
+    tagged: input.tagged,
+  });
+});
+
 export interface SetThreadAutoSettleInput extends ThreadCommandInput {
   readonly enabled: boolean;
 }
@@ -783,134 +861,133 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   input: StartThreadTurnInput,
 ) {
   const commandId = yield* allocateCommandId(input);
+  if (input.bootstrap?.prepareWorktree?.requireWorktree) {
+    return yield* new OrchestrationV2DispatchCommandError({
+      commandId,
+      commandType: "message.dispatch",
+      ...translatableMessage(msg("This turn requires an isolated worktree, which is unavailable.")),
+    });
+  }
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const identity = {
+    environmentId: supervisor.target.environmentId,
+    threadId: input.threadId,
+    messageId: input.message.messageId,
+    commandId,
+    mode: input.dispatchMode ?? "auto",
+    attachmentCount: input.message.attachments.length,
+  };
+  let dispatchMode: Extract<OrchestrationV2Command, { type: "message.dispatch" }>["dispatchMode"];
+  if (identity.mode === "steer" || identity.mode === "restart") {
+    if (input.targetRunId === undefined) {
+      return yield* new OrchestrationV2DispatchCommandError({
+        commandId,
+        commandType: "message.dispatch",
+        ...translatableMessage(msg("No active run was selected for this follow-up.")),
+      });
+    }
+    dispatchMode = {
+      type: identity.mode === "steer" ? "steer_active" : "restart_active",
+      targetRunId: input.targetRunId,
+    };
+  } else {
+    dispatchMode =
+      identity.mode === "queue" ? { type: "queue_after_active" } : { type: "start_immediately" };
+  }
+  recordSendEvent({ ...identity, stage: "prepare" });
   const attachments = yield* persistAttachments(
     input.threadId,
     input.message.messageId,
     input.message.attachments,
+  ).pipe(
+    Effect.onExit((exit) =>
+      Effect.sync(() => {
+        if (Exit.isFailure(exit))
+          recordSendEvent({
+            ...identity,
+            stage: "prepare_failed",
+            reason: failureReason(exit.cause),
+          });
+      }),
+    ),
   );
   const context = remapComposerContextAttachments(
     input.message.context,
     input.message.attachments,
     attachments,
   );
-  const resend = input.resendAfterSocketLoss ?? true;
+  const resend = input.resendAfterSocketLoss === true;
   const bootstrap = input.bootstrap?.createThread;
-  const prepareWorktree = input.bootstrap?.prepareWorktree;
-  if (bootstrap !== undefined || prepareWorktree !== undefined) {
-    const existingProjection =
-      bootstrap === undefined ? yield* getProjection(input.threadId) : null;
-    const thread = bootstrap ?? existingProjection!.thread;
-    const workspaceStrategy =
-      prepareWorktree !== undefined
-        ? {
-            type: "worktree" as const,
-            baseRef: prepareWorktree.baseBranch,
-            ...(prepareWorktree.branch === undefined ? {} : { branch: prepareWorktree.branch }),
-            ...(prepareWorktree.startFromOrigin === undefined
-              ? {}
-              : { startFromOrigin: prepareWorktree.startFromOrigin }),
-            ...(prepareWorktree.repositories === undefined
-              ? {}
-              : { repositories: prepareWorktree.repositories }),
-          }
-        : bootstrap?.worktreePath
-          ? {
-              type: "existing_worktree" as const,
-              worktreePath: bootstrap.worktreePath,
-              ...(bootstrap.branch === null ? {} : { branch: bootstrap.branch }),
-            }
-          : {
-              type: "root" as const,
-              ...(bootstrap?.branch === null || bootstrap?.branch === undefined
-                ? {}
-                : { branch: bootstrap.branch }),
-            };
-    const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
-      commandId,
-      creationSource: input.creationSource ?? "web",
+  if (bootstrap !== undefined) {
+    const creation = createThread({
+      ...bootstrap,
+      title: input.titleSeed ?? bootstrap.title,
       threadId: input.threadId,
-      ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
-      projectId: thread.projectId,
-      title: input.titleSeed ?? thread.title,
-      generateTitle: input.titleSeed !== undefined,
-      modelSelection: input.modelSelection ?? thread.modelSelection,
-      runtimeMode: input.runtimeMode,
-      interactionMode: input.interactionMode,
-      workspaceStrategy,
-      initialMessage: {
-        messageId: input.message.messageId,
-        text: input.message.text,
-        ...(context ? { context } : {}),
-        attachments,
-      },
+      commandId: CommandId.make(`${commandId}:create`),
+      creationSource: input.creationSource ?? "web",
+      branch: null,
     });
-    return yield* resend ? resendAfterSocketLoss(launch) : launch;
+    yield* sendWithTimeout(creation, resend, identity, "bootstrap");
   }
 
-  const requestedMode = input.dispatchMode ?? "auto";
+  const dispatchMessage = (
+    command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+  ) => sendWithTimeout(dispatch(command), resend, identity, "dispatch");
+  const requestedMode = identity.mode;
   if (requestedMode === "start") {
-    return yield* dispatchMessage(
-      {
-        type: "message.dispatch",
-        commandId,
-        createdBy: "user",
-        creationSource: input.creationSource ?? "web",
-        threadId: input.threadId,
-        messageId: input.message.messageId,
-        ...(input.manualContinuationOfRunId === undefined
-          ? {}
-          : { manualContinuationOfRunId: input.manualContinuationOfRunId }),
-        text:
-          input.manualContinuationOfRunId !== undefined &&
-          input.message.text.trim().length === 0 &&
-          attachments.length === 0
-            ? MANUAL_CONTINUATION_FALLBACK_TEXT
-            : input.message.text,
-        ...(context ? { context } : {}),
-        ...(input.message.idleCompaction === undefined
-          ? {}
-          : { idleCompaction: input.message.idleCompaction }),
-        attachments,
-        ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-        ...(input.sourceProposedPlan === undefined
-          ? {}
-          : { sourcePlanRef: input.sourceProposedPlan }),
-        ...(input.freshContext ? { freshContext: true } : {}),
-        dispatchMode: { type: "start_immediately" },
-      },
-      resend,
-    );
-  }
-
-  const dispatchMode =
-    requestedMode === "queue"
-      ? ({ type: "queue_after_active" } as const)
-      : ({ type: "start_immediately" } as const);
-  return yield* dispatchMessage(
-    {
+    return yield* dispatchMessage({
       type: "message.dispatch",
       commandId,
       createdBy: "user",
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
       messageId: input.message.messageId,
-      text: input.message.text,
+      ...(input.manualContinuationOfRunId === undefined
+        ? {}
+        : {
+            manualContinuationOfRunId: input.manualContinuationOfRunId,
+            resumeQueueOnCompletion: input.resumeQueueOnCompletion === true,
+          }),
+      text:
+        input.manualContinuationOfRunId !== undefined &&
+        input.message.text.trim().length === 0 &&
+        attachments.length === 0
+          ? MANUAL_CONTINUATION_FALLBACK_TEXT
+          : input.message.text,
       ...(context ? { context } : {}),
       ...(input.message.idleCompaction === undefined
         ? {}
         : { idleCompaction: input.message.idleCompaction }),
       attachments,
-      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
       ...(input.sourceProposedPlan === undefined
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
-      dispatchMode,
-    },
-    resend,
-  );
+      dispatchMode: { type: "start_immediately" },
+    });
+  }
+
+  return yield* dispatchMessage({
+    type: "message.dispatch",
+    commandId,
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    messageId: input.message.messageId,
+    text: input.message.text,
+    ...(context ? { context } : {}),
+    ...(input.message.idleCompaction === undefined
+      ? {}
+      : { idleCompaction: input.message.idleCompaction }),
+    attachments,
+    ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+    ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+    ...(input.sourceProposedPlan === undefined ? {} : { sourcePlanRef: input.sourceProposedPlan }),
+    ...(input.freshContext ? { freshContext: true } : {}),
+    ...(requestedMode === "auto" ? { deliveryIntent: requestedMode } : {}),
+    dispatchMode,
+  });
 });
 
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (
@@ -934,10 +1011,23 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
       }
       threadId = subagent.childThreadId;
     } else {
-      if (subagent?.runId == null) return { sequence: 0 };
+      const commandId = yield* allocateCommandId(input);
+      if (
+        subagent?.runId == null ||
+        subagent.threadId !== input.threadId ||
+        (subagent.origin === "provider_native" &&
+          subagent.childThreadId === null &&
+          (subagent.canStop !== true || subagent.status !== "running"))
+      ) {
+        return yield* new OrchestrationV2DispatchCommandError({
+          commandId,
+          commandType: "subagent.stop",
+          ...translatableMessage(msg("Could not stop subagent")),
+        });
+      }
       return yield* dispatch({
         type: "subagent.stop",
-        commandId: yield* allocateCommandId(input),
+        commandId,
         threadId: input.threadId,
         runId: subagent.runId,
         subagentId: subagent.id,
@@ -1166,29 +1256,102 @@ export const mergeThreadBack = Effect.fn("EnvironmentCommands.mergeThreadBack")(
 export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueue")(function* (
   input: ResumeThreadQueueInput,
 ) {
-  return yield* resendAfterSocketLoss(
-    dispatch({
-      ...(input.runId === undefined
-        ? { type: "queue.resume" as const }
-        : { type: "queued-run.start" as const, runId: input.runId }),
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-    }),
-  );
+  return yield* dispatch({
+    ...(input.runId === undefined
+      ? { type: "queue.resume" as const, queueOnly: true }
+      : { type: "queued-run.start" as const, runId: input.runId }),
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+  });
 });
 
 export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun")(function* (
   input: PromoteQueuedRunInput,
 ) {
-  return yield* resendAfterSocketLoss(
-    dispatch({
-      type: "queued-message.promote-to-steer",
-      commandId: yield* allocateCommandId(input),
-      threadId: input.threadId,
-      queuedRunId: input.queuedRunId,
-      targetRunId: input.targetRunId,
-    }),
-  );
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const environmentId = supervisor.target.environmentId;
+  const cache = yield* Effect.serviceOption(EnvironmentCacheStore);
+  const store = Option.getOrUndefined(cache)?.queuedPromotions;
+  if (!store)
+    return yield* new EnvironmentRpcUnavailableError({
+      environmentId,
+      ...translatableMessage(msg("Could not save queued message delivery state.")),
+    });
+  const { entry, retry } = yield* preparePromotion(store, environmentId, {
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    queuedRunId: input.queuedRunId,
+    targetRunId: input.targetRunId,
+    messageId: input.messageId,
+  });
+  const { commandId, threadId, queuedRunId, targetRunId } = entry;
+  const forget = forgetPromotion(store, environmentId, entry);
+  const read = getProjection(threadId).pipe(Effect.timeout("5 seconds"));
+  if (retry) {
+    const projection = yield* read;
+    const outcome = promotionOutcome(entry, projection);
+    if (outcome !== "unknown") yield* forget;
+    const same = input.messageId === entry.messageId && input.targetRunId === targetRunId;
+    if (same && outcome === "confirmed") return;
+    const target = projection.runs.find((run) => run.id === targetRunId);
+    const queued = projection.runs.find((run) => run.id === queuedRunId);
+    const targetActive =
+      target?.status === "running" ||
+      target?.status === "starting" ||
+      target?.status === "preparing";
+    if (
+      !same ||
+      projection.thread.id !== threadId ||
+      queued?.status !== "queued" ||
+      queued.userMessageId !== entry.messageId ||
+      !targetActive
+    ) {
+      // Retire a known ended target only after refusing this retry. A missing
+      // target alone could be a bounded projection, so keep its original ID.
+      if (
+        projection.thread.id === threadId &&
+        outcome === "unknown" &&
+        target &&
+        !targetActive &&
+        target.status !== "waiting"
+      )
+        yield* forget;
+      return yield* new OrchestrationV2DispatchCommandError({
+        commandId,
+        commandType: "queued-message.promote-to-steer",
+        ...translatableMessage(msg("The queued message or its target turn has changed.")),
+      });
+    }
+  }
+  const watcher = watchPromotion(environmentId, entry);
+  return yield* Effect.gen(function* () {
+    const exit = yield* Effect.exit(
+      dispatch({
+        type: "queued-message.promote-to-steer",
+        commandId,
+        threadId,
+        queuedRunId,
+        targetRunId,
+      }).pipe(Effect.timeout(MESSAGE_DISPATCH_TIMEOUT)),
+    );
+    if (Exit.isSuccess(exit)) {
+      yield* forget;
+      return exit.value;
+    }
+    const reason = failureReason(exit.cause);
+    if (reason === "refused" || reason === "denied") {
+      yield* forget;
+      return yield* exit;
+    }
+    if (watcher.confirmed()) return;
+    const projection = yield* Effect.option(read);
+    const outcome = Option.isSome(projection)
+      ? promotionOutcome(entry, projection.value)
+      : "unknown";
+    if (outcome !== "unknown") yield* forget;
+    if (watcher.confirmed() || outcome === "confirmed") return;
+    return yield* exit;
+  }).pipe(Effect.ensuring(Effect.sync(watcher.close)));
 });
 
 export const cancelQueuedRun = Effect.fn("EnvironmentCommands.cancelQueuedRun")(function* (

@@ -51,6 +51,7 @@ import {
   orchestrationProtocolCompatibilityError,
 } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
+import { makeConnectionTransportAdapter } from "./transport.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 export class ConnectionResolver extends Context.Service<
@@ -127,6 +128,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const prepareConnectionTransport = yield* makeConnectionTransportAdapter;
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
@@ -135,7 +137,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
     const profile = yield* Effect.fromOption(entry.profile, () =>
       profileMissingError(target.connectionId),
     );
-    if (!isBearerProfile(profile)) {
+    if (!isBearerProfile(profile) && profile._tag !== "TailcatConnectionProfile") {
       return yield* new ConnectionBlockedError({
         reason: "configuration",
         ...translatableDetail(
@@ -151,40 +153,40 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
-    if (profile.authorization === "t3-connect") {
-      const authorized = yield* remote.authorizeDpop({
-        expectedEnvironmentId: target.environmentId,
-        directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
-      });
-      return { ...authorized, target } satisfies PreparedConnection;
-    }
-    const credential = yield* credentials.get(credentialConnectionId(target.connectionId)).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(credentialMissingError(target.connectionId)),
-          onSome: Effect.succeed,
-        }),
-      ),
-    );
-    const authorized =
-      credential._tag === "DpopConnectionCredential"
-        ? yield* remote.authorizeDirectDpop({
+    return yield* prepareConnectionTransport(profile, (endpoint) =>
+      Effect.gen(function* () {
+        if (profile._tag === "BearerConnectionProfile" && profile.authorization === "t3-connect") {
+          const authorized = yield* remote.authorizeDpop({
             expectedEnvironmentId: target.environmentId,
-            connectionId: credentialConnectionId(target.connectionId),
-            httpBaseUrl: profile.httpBaseUrl,
-            wsBaseUrl: profile.wsBaseUrl,
-          })
-        : yield* remote.authorizeBearer({
-            expectedEnvironmentId: target.environmentId,
-            httpBaseUrl: profile.httpBaseUrl,
-            wsBaseUrl: profile.wsBaseUrl,
-            bearerToken: credential.token,
-            connectionMethod: "direct",
+            directEndpoint: endpoint,
           });
-    return {
-      ...authorized,
-      target,
-    } satisfies PreparedConnection;
+          return { ...authorized, target } satisfies PreparedConnection;
+        }
+        const connectionId = credentialConnectionId(target.connectionId);
+        const credential = yield* credentials.get(connectionId).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail(credentialMissingError(target.connectionId)),
+              onSome: Effect.succeed,
+            }),
+          ),
+        );
+        const authorized =
+          credential._tag === "DpopConnectionCredential"
+            ? yield* remote.authorizeDirectDpop({
+                ...endpoint,
+                expectedEnvironmentId: target.environmentId,
+                connectionId,
+              })
+            : yield* remote.authorizeBearer({
+                ...endpoint,
+                expectedEnvironmentId: target.environmentId,
+                bearerToken: credential.token,
+                connectionMethod: "direct",
+              });
+        return { ...authorized, target } satisfies PreparedConnection;
+      }),
+    );
   });
 });
 
@@ -308,22 +310,28 @@ export const make = Effect.gen(function* () {
           return ssh({ ...entry, target });
       }
     })();
-    const { descriptor: authorizedDescriptor, ...prepared } = authorized;
-    const descriptor =
-      authorizedDescriptor ??
-      (yield* fetchRemoteEnvironmentDescriptor({
-        httpBaseUrl: prepared.httpBaseUrl,
-      }).pipe(
-        Effect.mapError(mapRemoteEnvironmentError),
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-      ));
-    if (descriptor.environmentId !== target.environmentId) {
-      return yield* environmentMismatchError({
-        expected: target.environmentId,
-        actual: descriptor.environmentId,
-      });
-    }
-    return { prepared, descriptor };
+    return yield* Effect.gen(function* () {
+      const { descriptor: authorizedDescriptor, ...prepared } = authorized;
+      const descriptor =
+        authorizedDescriptor ??
+        (yield* fetchRemoteEnvironmentDescriptor({
+          httpBaseUrl: prepared.httpBaseUrl,
+        }).pipe(
+          Effect.mapError(mapRemoteEnvironmentError),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+        ));
+      if (descriptor.environmentId !== target.environmentId) {
+        return yield* environmentMismatchError({
+          expected: target.environmentId,
+          actual: descriptor.environmentId,
+        });
+      }
+      return { prepared, descriptor };
+    }).pipe(
+      Effect.onExit((exit) =>
+        exit._tag === "Success" ? Effect.void : (authorized.closeTransport ?? Effect.void),
+      ),
+    );
   });
 
   const prepare = Effect.fn("clientRuntime.connection.broker.prepare")(function* (
@@ -332,6 +340,7 @@ export const make = Effect.gen(function* () {
     const { prepared, descriptor } = yield* authorize(entry);
     const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
     if (compatibilityError !== null) {
+      yield* prepared.closeTransport ?? Effect.void;
       return yield* compatibilityError;
     }
     return {

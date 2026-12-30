@@ -17,6 +17,21 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  PluginOperationError,
+  PluginsCallInput,
+  PluginsCallResult,
+  PluginsListInput,
+  PluginsListResult,
+  PluginsReadPageInput,
+  PluginsReadPageResult,
+  PluginsReloadInput,
+  PluginsReloadResult,
+  PluginsSetEnabledInput,
+  PluginsSetEnabledResult,
+  PluginsUpdateConfigInput,
+  PluginsUpdateConfigResult,
+} from "./plugins.ts";
+import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -581,6 +596,7 @@ export const WS_METHODS = {
   deviceAction: "device.action",
 
   serverProbe: "server.probe",
+  serverClientDiagnostics: "server.clientDiagnostics",
   serverGetConfig: "server.getConfig",
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
@@ -737,6 +753,13 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  pluginsList: "plugins.list",
+  pluginsReload: "plugins.reload",
+  pluginsSetEnabled: "plugins.setEnabled",
+  pluginsUpdateConfig: "plugins.updateConfig",
+  pluginsCall: "plugins.call",
+  pluginsReadPage: "plugins.readPage",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -759,6 +782,34 @@ const WsServerProbeRpc = Rpc.make(WS_METHODS.serverProbe, {
   error: EnvironmentAuthorizationError,
 });
 
+const ClientDiagnosticEvent = Schema.Struct({
+  // Elapsed time since recording began, never a wall-clock timestamp.
+  atMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 900_000 })),
+  event: Schema.Literals([
+    "connected",
+    "message",
+    "steer",
+    "promote",
+    "stop",
+    "sync",
+    "error",
+    "disconnected",
+  ]),
+  route: Schema.Literals(["ws", "wss", "tailcat", "rtc", "unknown"]),
+});
+
+const WsServerClientDiagnosticsRpc = Rpc.make(WS_METHODS.serverClientDiagnostics, {
+  payload: Schema.Struct({
+    action: Schema.Literals(["wait", "upload", "respond"]),
+    events: Schema.optionalKey(Schema.Array(ClientDiagnosticEvent).check(Schema.isMaxLength(100))),
+  }),
+  success: Schema.Struct({
+    status: Schema.Literals(["requested", "stored", "expired", "denied"]),
+    code: Schema.optionalKey(Schema.String),
+  }),
+  error: EnvironmentAuthorizationError,
+});
+
 const WsServerGetConfigRpc = Rpc.make(WS_METHODS.serverGetConfig, {
   payload: Schema.Struct({}),
   success: ServerConfig,
@@ -770,6 +821,8 @@ export const WsServerRefreshProvidersRpc = Rpc.make(WS_METHODS.serverRefreshProv
     instanceId: Schema.optional(ProviderInstanceId),
     cwd: Schema.optional(TrimmedNonEmptyString),
     fresh: Schema.optional(Schema.Boolean),
+    /** Request current subscription limits, independently of model and configuration refreshes. */
+    refreshUsageLimits: Schema.optional(Schema.Boolean),
     /** Bypass model caches; explicit rediscovery may open sessions, background refreshes must not. */
     refreshModels: Schema.optional(Schema.Boolean),
     /**
@@ -2453,6 +2506,42 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsPluginsListRpc = Rpc.make(WS_METHODS.pluginsList, {
+  payload: PluginsListInput,
+  success: PluginsListResult,
+  error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsReloadRpc = Rpc.make(WS_METHODS.pluginsReload, {
+  payload: PluginsReloadInput,
+  success: PluginsReloadResult,
+  error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsSetEnabledRpc = Rpc.make(WS_METHODS.pluginsSetEnabled, {
+  payload: PluginsSetEnabledInput,
+  success: PluginsSetEnabledResult,
+  error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsUpdateConfigRpc = Rpc.make(WS_METHODS.pluginsUpdateConfig, {
+  payload: PluginsUpdateConfigInput,
+  success: PluginsUpdateConfigResult,
+  error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsCallRpc = Rpc.make(WS_METHODS.pluginsCall, {
+  payload: PluginsCallInput,
+  success: PluginsCallResult,
+  error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginsReadPageRpc = Rpc.make(WS_METHODS.pluginsReadPage, {
+  payload: PluginsReadPageInput,
+  success: PluginsReadPageResult,
+  error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2475,6 +2564,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
   WsServerProbeRpc,
+  WsServerClientDiagnosticsRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsServerUpdateProviderRpc,
@@ -2716,4 +2806,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsPluginsListRpc,
+  WsPluginsReloadRpc,
+  WsPluginsSetEnabledRpc,
+  WsPluginsUpdateConfigRpc,
+  WsPluginsCallRpc,
+  WsPluginsReadPageRpc,
 ).middleware(RpcScopeAuthorization);

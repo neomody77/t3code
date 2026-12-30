@@ -53,6 +53,7 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import { presentConnectionState } from "./presentation.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
+import { currentSendConnection } from "./sendDiagnostics.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import { connectionRouteId, entryWithRoutes, isLearned, mergeLearnedRoutes } from "./routes.ts";
 
@@ -199,6 +200,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly checkHost?: (prepared: PreparedConnection) => Effect.Effect<ConnectionDriver.RouteCheck>;
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
   readonly inboundFrames?: Effect.Effect<number>;
+  readonly retryFailedRoutes?: Effect.Effect<void>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
@@ -303,6 +305,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
       ConnectionDriver.ConnectionDriver,
       ConnectionDriver.ConnectionDriver.of({
         connect,
+        retryFailedRoutes: options?.retryFailedRoutes ?? Effect.void,
         preflight: (_entry, route) =>
           options?.preflight?.(route) ??
           checkRoute(route).pipe(
@@ -341,6 +344,112 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
 });
 
 describe("EnvironmentSupervisor", () => {
+  it.effect.each([false, true])(
+    "releases client resources on suspension during established=%s and keeps desired intent",
+    (established) =>
+      Effect.gen(function* () {
+        const activity =
+          yield* SubscriptionRef.make<ClientCapabilities.ConnectionActivityStatus>("active");
+        const preparing = yield* Deferred.make<void>();
+        const harness = yield* makeHarness({
+          prepare: (attempt) =>
+            !established && attempt === 1
+              ? Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never))
+              : Effect.succeed(PREPARED_CONNECTION),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(
+          Effect.provide(harness.dependencies),
+          Effect.provideService(ClientCapabilities.ConnectionActivity, {
+            status: SubscriptionRef.get(activity),
+            changes: SubscriptionRef.changes(activity),
+          }),
+        );
+        if (established)
+          yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        else yield* Deferred.await(preparing);
+        yield* SubscriptionRef.set(activity, "suspended");
+        const suspended = yield* awaitState(supervisor.state, (state) => state.phase === "offline");
+        expect(suspended).toMatchObject({ desired: true, network: "online", retryAt: null });
+        expect(yield* SubscriptionRef.get(supervisor.session)).toEqual(Option.none());
+        expect(yield* SubscriptionRef.get(supervisor.prepared)).toEqual(Option.none());
+        expect(yield* Ref.get(harness.releaseCount)).toBe(established ? 1 : 0);
+        const attempts = yield* Ref.get(harness.prepareCount);
+        yield* supervisor.retryNow;
+        yield* harness.wake("network-changed");
+        yield* TestClock.adjust("10 minutes");
+        expect(yield* Ref.get(harness.prepareCount)).toBe(attempts);
+        yield* SubscriptionRef.set(activity, "active");
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        expect(yield* Ref.get(harness.prepareCount)).toBe(attempts + 1);
+      }),
+  );
+
+  it.effect(
+    "uses the subscription's current activity and does not reconnect after an explicit suspended disconnect",
+    () =>
+      Effect.gen(function* () {
+        const activity =
+          yield* SubscriptionRef.make<ClientCapabilities.ConnectionActivityStatus>("suspended");
+        const harness = yield* makeHarness();
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(
+          Effect.provide(harness.dependencies),
+          Effect.provideService(ClientCapabilities.ConnectionActivity, {
+            status: Effect.succeed("active"),
+            changes: SubscriptionRef.changes(activity),
+          }),
+        );
+        yield* awaitState(supervisor.state, (state) => state.phase === "offline");
+        expect(yield* Ref.get(harness.prepareCount)).toBe(0);
+        yield* supervisor.disconnect;
+        yield* awaitState(supervisor.state, (state) => !state.desired);
+        yield* SubscriptionRef.set(activity, "active");
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* Ref.get(harness.prepareCount)).toBe(0);
+        expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+          phase: "available",
+          desired: false,
+        });
+      }),
+  );
+
+  it.effect.each([
+    "application-active-probe",
+    "application-active-long",
+    "network-changed",
+  ] as const)(
+    "reopens an owned Tailcat proxy on %s and publishes both current endpoints",
+    (wakeup) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          prepare: (attempt, target) =>
+            Effect.succeed({
+              ...preparedFor(target),
+              httpBaseUrl: `http://127.0.0.1:${4100 + attempt}`,
+              socketUrl: `ws://127.0.0.1:${4100 + attempt}/ws`,
+              closeTransport: Effect.void,
+            }),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake(wakeup);
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+        expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared))).toMatchObject({
+          httpBaseUrl: "http://127.0.0.1:4102",
+          socketUrl: "ws://127.0.0.1:4102/ws",
+        });
+      }),
+  );
+
   it.effect("does not attempt a connection until it is desired", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -366,6 +475,48 @@ describe("EnvironmentSupervisor", () => {
       expect(yield* Ref.get(harness.sessionCount)).toBe(1);
       expect(yield* Ref.get(harness.releaseCount)).toBe(0);
     }),
+  );
+
+  it.effect.each(["active", "suspended"] as const)(
+    "retries failed routes for recovery and actual attempts without restarting a healthy session while activity is %s",
+    (initialActivity) =>
+      Effect.gen(function* () {
+        const retries = yield* Ref.make(0);
+        const activity =
+          yield* SubscriptionRef.make<ClientCapabilities.ConnectionActivityStatus>(initialActivity);
+        const harness = yield* makeHarness({
+          networkStatus: "offline",
+          retryFailedRoutes: Ref.update(retries, (count) => count + 1),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(
+          Effect.provide(harness.dependencies),
+          Effect.provideService(ClientCapabilities.ConnectionActivity, {
+            status: SubscriptionRef.get(activity),
+            changes: SubscriptionRef.changes(activity),
+          }),
+        );
+        yield* awaitState(supervisor.state, (state) => state.phase === "offline");
+        yield* harness.setNetworkStatus("online");
+        yield* TestClock.adjust("1 millis");
+        if (initialActivity === "active") {
+          yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        } else {
+          expect(yield* Ref.get(harness.prepareCount)).toBe(0);
+        }
+        expect(yield* Ref.get(retries)).toBe(initialActivity === "active" ? 2 : 0);
+        yield* harness.setNetworkStatus("online");
+        yield* harness.wake("application-active");
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(retries)).toBe(initialActivity === "active" ? 2 : 0);
+        if (initialActivity === "suspended") {
+          expect(yield* Ref.get(harness.prepareCount)).toBe(0);
+          yield* SubscriptionRef.set(activity, "active");
+          yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+          expect(yield* Ref.get(retries)).toBe(1);
+        }
+      }),
   );
 
   it.effect("waits while offline and connects immediately when the network returns", () =>
@@ -737,11 +888,22 @@ describe("EnvironmentSupervisor", () => {
       const lost = yield* awaitState(supervisor.state, (state) => state.phase !== "connected");
       expect(logs).toEqual(log === null ? [] : [[log]]);
       expect(lost).toMatchObject({ phase: "backoff", generation: 1 });
-      expect(lost.retryAt).toBeLessThanOrEqual((yield* Clock.currentTimeMillis) + 250);
+      const disconnectedAt = yield* Clock.currentTimeMillis;
+      expect(currentSendConnection(TARGET.environmentId)).toMatchObject({
+        phase: "backoff",
+        generation: 1,
+        disconnectedAt,
+      });
+      expect(lost.retryAt).toBeLessThanOrEqual(disconnectedAt + 250);
 
       yield* TestClock.adjust("250 millis");
       const replaced = yield* awaitState(supervisor.state, (state) => state.phase === "connected");
       expect(replaced.generation).toBe(2);
+      expect(currentSendConnection(TARGET.environmentId)).toMatchObject({
+        phase: "connected",
+        generation: 2,
+        disconnectedAt,
+      });
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

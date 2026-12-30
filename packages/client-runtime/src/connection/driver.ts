@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
+import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -17,11 +18,13 @@ import type {
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
-import { isHostCredentialRefusal } from "./errors.ts";
+import { environmentMismatchError, isHostCredentialRefusal } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import * as RoutePool from "./routePool.ts";
 import {
   connectionRouteId,
   connectionRoutes,
+  entryWithRoutes,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -64,21 +67,29 @@ const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
-export class ConnectionDriver extends Context.Service<
-  ConnectionDriver,
-  {
-    readonly connect: (
-      entry: ConnectionCatalogEntry,
-      reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
-    ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
-    readonly preflight: (
-      entry: ConnectionCatalogEntry,
-      route: ConnectionRoute,
-    ) => Effect.Effect<RoutePreflight>;
-    /** Asks the host behind a live session to answer a fresh request on the session's own origin. */
-    readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
-  }
->()("@t3tools/client-runtime/connection/driver/ConnectionDriver") {}
+export interface ConnectionDriverService {
+  /** Each supervisor owns its warm transports independently of active session attempts. */
+  readonly forEnvironment?: () => Effect.Effect<ConnectionDriverService, never, Scope.Scope>;
+  readonly suspendWarmRoutes?: Effect.Effect<void>;
+  readonly retryFailedRoutes?: Effect.Effect<void>;
+  readonly invalidateRoute?: (
+    prepared: PreparedConnection,
+    error: ConnectionAttemptError,
+  ) => Effect.Effect<void>;
+  readonly connect: (
+    entry: ConnectionCatalogEntry,
+    reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+  ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
+  readonly preflight: (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+  ) => Effect.Effect<RoutePreflight>;
+  readonly checkHost: (prepared: PreparedConnection) => Effect.Effect<RouteCheck>;
+}
+
+export class ConnectionDriver extends Context.Service<ConnectionDriver, ConnectionDriverService>()(
+  "@t3tools/client-runtime/connection/driver/ConnectionDriver",
+) {}
 
 export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
@@ -227,47 +238,146 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const connectRoute = Effect.fn("ConnectionDriver.connectRoute")(function* (
+    entry: ConnectionCatalogEntry,
+    reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    route: ConnectionRoute,
+  ) {
+    yield* reportProgress({ stage: "preparing" });
+    const prepared = yield* Effect.uninterruptibleMask((restore) =>
+      Effect.acquireRelease(
+        restore(Effect.suspend(() => resolver.prepare(routeEntry(entry, route)))),
+        (prepared) => prepared.closeTransport ?? Effect.void,
+      ),
+    );
+    yield* reportProgress({ stage: "opening", prepared });
+    const session = yield* sessions.connect(prepared);
+    yield* reportProgress({ stage: "synchronizing", prepared });
+    yield* session.ready;
+    if (prepared.httpAuthorization?._tag === "Dpop") {
+      yield* remote
+        .renewDpopBeforeExpiry({
+          expectedEnvironmentId: prepared.environmentId,
+          expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
+          ...(prepared.httpAuthorization.directConnection
+            ? { directConnection: prepared.httpAuthorization.directConnection }
+            : {}),
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not renew the connection's credential.", { error }),
+          ),
+          Effect.forkScoped,
+        );
+    }
+    return { prepared, session } satisfies RouteConnection;
+  });
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
   ) {
-    const target = entry.target;
-    yield* Effect.annotateCurrentSpan({
-      "connection.environment.id": target.environmentId,
-      "connection.target.kind": target._tag,
-      "connection.route.count": connectionRoutes(entry).length,
-    });
     yield* reportProgress({ stage: "preparing" });
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
-      Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        yield* reportProgress({ stage: "opening", prepared });
-        const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared });
-        yield* session.ready;
-        // The server closes a socket when its session expires, unless the same key renewed it.
-        if (prepared.httpAuthorization?._tag === "Dpop") {
-          yield* remote
-            .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
-                : {}),
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Could not renew the connection's credential.", { error }),
-              ),
-              Effect.forkScoped,
-            );
-        }
-        return { prepared, session } satisfies RouteConnection;
-      }),
+      (route) => connectRoute(entry, reportProgress, route),
     );
+  });
+
+  const forEnvironment = Effect.fn("ConnectionDriver.forEnvironment")(function* () {
+    const pool = yield* RoutePool.make(resolver);
+    const connectWarm: ConnectionDriverService["connect"] = Effect.fn(
+      "ConnectionDriver.connectWarm",
+    )(function* (
+      entry: ConnectionCatalogEntry,
+      reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    ) {
+      yield* reportProgress({ stage: "preparing" });
+      const mismatched = usableRoutes(entry).find(
+        (route) => route.target.environmentId !== entry.target.environmentId,
+      );
+      if (mismatched)
+        return yield* environmentMismatchError({
+          expected: entry.target.environmentId,
+          actual: mismatched.target.environmentId,
+        });
+      const routes = yield* pool.start(entry);
+      if (routes.length === 0) return yield* connect(entry, reportProgress);
+      const owner = yield* Scope.Scope;
+      const firstSettled = yield* Deferred.make<void>();
+      const scopes = new Map<string, Scope.Closeable>();
+      const refusedRouteIds: string[] = [];
+      let transient: ConnectionAttemptError | undefined;
+      const connected = yield* Effect.raceAll(
+        routes.map((route, index) =>
+          Effect.gen(function* () {
+            if (index > 0) {
+              // A healthy preferred route gets a bounded head start; its failure releases the spare immediately.
+              yield* Deferred.await(firstSettled).pipe(
+                Effect.timeoutOrElse({
+                  duration: ROUTE_CHECK_HEAD_START_MS,
+                  orElse: () => Effect.void,
+                }),
+              );
+            }
+            const scope = yield* Scope.fork(owner);
+            scopes.set(connectionRouteId(route.target), scope);
+            return yield* pool.ready(route).pipe(
+              Effect.andThen(
+                connectRoute(entry, () => Effect.void, route).pipe(
+                  Effect.tapError((error) => pool.failed(route, error)),
+                ),
+              ),
+              Scope.provide(scope),
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit),
+              ),
+              Effect.tapError((error) => {
+                if (error._tag === "ConnectionTransientError") transient ??= error;
+                if (isHostCredentialRefusal(error))
+                  refusedRouteIds.push(connectionRouteId(route.target));
+                return Effect.void;
+              }),
+            );
+          }).pipe(
+            Effect.ensuring(index === 0 ? Deferred.succeed(firstSettled, undefined) : Effect.void),
+          ),
+        ),
+      ).pipe(
+        Effect.mapError((error) => transient ?? error),
+        Effect.result,
+      );
+      if (connected._tag === "Failure") {
+        const selected = new Set(routes.map((route) => connectionRouteId(route.target)));
+        const remaining = usableRoutes(entry).filter(
+          (route) => !selected.has(connectionRouteId(route.target)),
+        );
+        return yield* remaining.length > 0
+          ? connectWarm(entryWithRoutes(entry, remaining), reportProgress).pipe(
+              Effect.mapError((error) => transient ?? error),
+            )
+          : Effect.fail(connected.failure);
+      }
+      const winner = connected.success;
+      const winnerId = connectionRouteId(winner.prepared.target);
+      yield* Effect.forEach(
+        [...scopes],
+        ([id, scope]) => (id === winnerId ? Effect.void : Scope.close(scope, Exit.void)),
+        { discard: true },
+      );
+      yield* reportProgress({ stage: "opening", prepared: winner.prepared });
+      yield* reportProgress({ stage: "synchronizing", prepared: winner.prepared });
+      return { ...winner, refusedRouteIds } satisfies EnvironmentConnectionLease;
+    });
+    return ConnectionDriver.of({
+      connect: connectWarm,
+      preflight,
+      checkHost,
+      suspendWarmRoutes: pool.stop,
+      retryFailedRoutes: pool.retryFailed,
+      invalidateRoute: pool.failed,
+    });
   });
 
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
@@ -275,10 +385,14 @@ export const make = Effect.gen(function* () {
       sendsTokenInClear(connectionRoutes(entry), route)
         ? Effect.succeed("silent" as const)
         : checkRoute(entry, route),
-      resolver.prepare(routeEntry(entry, route)),
+      Effect.acquireUseRelease(
+        resolver.prepare(routeEntry(entry, route)),
+        () => Effect.void,
+        (prepared) => prepared.closeTransport ?? Effect.void,
+      ),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  return ConnectionDriver.of({ connect, preflight, checkHost, forEnvironment });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);

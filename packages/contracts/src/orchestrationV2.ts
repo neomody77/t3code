@@ -837,6 +837,7 @@ export const OrchestrationV2Run = Schema.Struct({
   contextHandoffId: Schema.NullOr(ContextHandoffId),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
+  resumeQueuedRunIds: Schema.optional(Schema.Array(RunId)),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
@@ -1030,12 +1031,43 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+/** Bounded, oldest first. A first sequence above one indicates omitted earlier steps. */
+const SubagentActivitySteps = Schema.Array(
+  Schema.Struct({
+    seq: PositiveInt,
+    callOrdinal: Schema.optionalKey(PositiveInt),
+    detail: Schema.optionalKey(
+      Schema.Struct({
+        filePath: Schema.optionalKey(Schema.String),
+        command: Schema.optionalKey(Schema.String),
+        pattern: Schema.optionalKey(Schema.String),
+        content: Schema.optionalKey(Schema.String),
+        oldText: Schema.optionalKey(Schema.String),
+        newText: Schema.optionalKey(Schema.String),
+        output: Schema.optionalKey(Schema.String),
+        offset: Schema.optionalKey(Schema.Int),
+        limit: Schema.optionalKey(Schema.Int),
+        exitCode: Schema.optionalKey(Schema.Int),
+        truncated: Schema.optionalKey(Schema.Boolean),
+      }),
+    ),
+    at: Schema.String,
+    kind: Schema.Literals(["tool", "progress"]),
+    label: TrimmedNonEmptyString,
+    status: Schema.Literals(["running", "completed", "failed", "info"]),
+  }),
+);
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   parentNodeId: NodeId,
   origin: Schema.Literals(["provider_native", "app_owned"]),
+  /** Only when the active provider has a live, individually addressable task. */
+  canStop: Schema.optionalKey(Schema.Boolean),
+  background: Schema.optionalKey(Schema.Boolean),
+  activitySteps: Schema.optionalKey(SubagentActivitySteps),
   createdBy: OrchestrationV2Actor,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
@@ -2111,6 +2143,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
     type: Schema.Literal("subagent"),
     subagentId: NodeId,
     origin: Schema.Literals(["provider_native", "app_owned"]),
+    /** Only when the active provider has a live, individually addressable task. */
+    canStop: Schema.optionalKey(Schema.Boolean),
+    background: Schema.optionalKey(Schema.Boolean),
+    activitySteps: Schema.optionalKey(SubagentActivitySteps),
     driver: ProviderDriverKind,
     providerInstanceId: ProviderInstanceId,
     childThreadId: Schema.NullOr(ThreadId),
@@ -3008,6 +3044,10 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     type: Schema.Literal("subagent"),
     subagentId: NodeId,
     origin: Schema.Literals(["provider_native", "app_owned"]),
+    /** Only when the active provider has a live, individually addressable task. */
+    canStop: Schema.optionalKey(Schema.Boolean),
+    background: Schema.optionalKey(Schema.Boolean),
+    activitySteps: Schema.optionalKey(SubagentActivitySteps),
     driver: ProviderDriverKind,
     providerInstanceId: ProviderInstanceId,
     childThreadId: Schema.NullOr(ThreadId),
@@ -3620,6 +3660,7 @@ export const OrchestrationV2Command = Schema.Union([
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
+    resumeQueueOnCompletion: Schema.optional(Schema.Boolean),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
@@ -3698,6 +3739,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
+    queueOnly: Schema.optional(Schema.Boolean),
     commandId: CommandId,
     threadId: ThreadId,
   }),

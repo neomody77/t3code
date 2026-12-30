@@ -35,6 +35,7 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
+import { observePromotions } from "../operations/queuedPromotions.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
@@ -166,6 +167,50 @@ function shouldPersistThread(
   );
 }
 
+// Older snapshots kept context only on messages. Resuming at their cursor won't replay it.
+function restoreCachedContext(
+  threadId: ThreadIdType,
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection {
+  const { messages } = projection;
+  if (projection.thread.id !== threadId || !messages.some((message) => message.context)) {
+    return projection;
+  }
+  type Message = (typeof messages)[number];
+  const contexts = new Map<Message["id"], Message["context"]>();
+  for (const message of messages) {
+    if (message.threadId !== threadId || message.role !== "user") continue;
+    const context =
+      contexts.has(message.id) || message.context?.guest ? undefined : message.context;
+    contexts.set(message.id, context);
+  }
+
+  // Compact caches share item objects between both lists. Keep those aliases intact.
+  const repaired = new Map<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
+  const restore = (item: OrchestrationV2TurnItem) => {
+    if (item.type !== "user_message" || item.threadId !== threadId || item.context !== undefined) {
+      return item;
+    }
+    const context = contexts.get(item.messageId);
+    if (!context) return item;
+    const next = repaired.get(item) ?? { ...item, context };
+    repaired.set(item, next);
+    return next;
+  };
+  const turnItems = projection.turnItems.map(restore);
+  const visibleTurnItems = projection.visibleTurnItems.map((row) => {
+    if (
+      row.visibility !== "local" ||
+      row.sourceThreadId !== threadId ||
+      row.sourceItemId !== row.item.id
+    )
+      return row;
+    const item = restore(row.item);
+    return item === row.item ? row : { ...row, item };
+  });
+  return repaired.size === 0 ? projection : { ...projection, turnItems, visibleTurnItems };
+}
+
 // Only still-active local copies take the server's item: events applied meanwhile win,
 // and inherited rows belong to another thread.
 function settleTurnItems(
@@ -286,9 +331,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         )
       : Option.none<OrchestrationV2ThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
-  const cached = Option.filter(
-    loaded,
-    (snapshot) => !hasMissingPendingQuestionCard(snapshot.projection),
+  const cached = loaded.pipe(
+    Option.filter((snapshot) => !hasMissingPendingQuestionCard(snapshot.projection)),
+    Option.map((snapshot) => {
+      const projection = restoreCachedContext(threadId, snapshot.projection);
+      return projection === snapshot.projection ? snapshot : { ...snapshot, projection };
+    }),
   );
   const cachedThread = Option.map(cached, (snapshot) => snapshot.projection);
   // Seed the resume cursor from the cached snapshot so a warm cache can catch up
@@ -324,6 +372,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+  const reconcilePromotions = observePromotions(cache.queuedPromotions, environmentId, threadId);
   const remember = Effect.gen(function* () {
     const current = yield* SubscriptionRef.get(state);
     const sequence = yield* SubscriptionRef.get(lastSequence);
@@ -331,9 +380,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // authoritative: a cached one can predate a request the user already has
     // drafts for, and a superseded scope can lag its successor.
     const owns = resumeCache === undefined || resumeCache.owner === owner;
-    if (owns && current.status === "deleted") announceRequests([]);
-    else if (owns && current.status === "live" && Option.isSome(current.data))
+    if (owns && current.status === "deleted") {
+      announceRequests([]);
+      yield* reconcilePromotions(null);
+    } else if (owns && current.status === "live" && Option.isSome(current.data)) {
       announceRequests(current.data.value.runtimeRequests);
+      yield* reconcilePromotions(current.data.value);
+    }
     committed = {
       state: current,
       sequence,

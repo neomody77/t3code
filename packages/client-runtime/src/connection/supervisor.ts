@@ -20,6 +20,8 @@ import * as Tracer from "effect/Tracer";
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionDriver from "./driver.ts";
+import { trackSendConnection } from "./sendDiagnostics.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   type ConnectionAttemptError,
   type ConnectionTarget,
@@ -298,7 +300,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   yield* annotateTarget(target);
 
   const connectivity = yield* Connectivity.Connectivity;
-  const driver = yield* ConnectionDriver.ConnectionDriver;
+  const baseDriver = yield* ConnectionDriver.ConnectionDriver;
+  const driver =
+    Object.hasOwn(baseDriver, "forEnvironment") && baseDriver.forEnvironment
+      ? yield* baseDriver.forEnvironment()
+      : baseDriver;
+  const suspendWarmRoutes = Object.hasOwn(driver, "suspendWarmRoutes")
+    ? (driver.suspendWarmRoutes ?? Effect.void)
+    : Effect.void;
+  const retryFailedRoutes = Object.hasOwn(driver, "retryFailedRoutes")
+    ? (driver.retryFailedRoutes ?? Effect.void)
+    : Effect.void;
+  const invalidateRoute = Object.hasOwn(driver, "invalidateRoute")
+    ? driver.invalidateRoute
+    : undefined;
+  const activity = yield* ClientCapabilities.ConnectionActivity;
+  const activityStatus = yield* Ref.make(yield* activity.status);
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   // The primary environment served this client or runs beside it on loopback,
   // so the device reporting offline (often wrongly) never parks it. The report
@@ -392,6 +409,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
 
   const checkBetterRoutes = Effect.fnUntraced(function* (lease: ConnectedLease) {
+    if ((yield* Ref.get(activityStatus)) === "suspended" || !(yield* Ref.get(intent)).desired)
+      return;
     const latest = yield* Ref.get(currentEntry);
     const current = yield* routeIndex(lease);
     if (current <= 0) return;
@@ -457,9 +476,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     { discard: true },
   );
 
+  const diagnostics = trackSendConnection(target.environmentId);
+  yield* Effect.addFinalizer(() => Effect.sync(diagnostics.dispose));
+  diagnostics.update(yield* SubscriptionRef.get(state), yield* Clock.currentTimeMillis);
   const setState = Effect.fn("EnvironmentSupervisor.setState")(function* (
     next: SupervisorConnectionState,
   ) {
+    diagnostics.update(next, yield* Clock.currentTimeMillis);
     yield* SubscriptionRef.set(state, next);
   });
 
@@ -514,6 +537,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
   ) {
+    // The supervisor owns active retries; warm maintenance backoff must not delay them.
+    yield* retryFailedRoutes;
     return yield* driver.connect(yield* attemptEntry, (progress) =>
       (progress.stage === "synchronizing"
         ? Ref.update(synchronizedRoutes, (count) => count + 1)
@@ -678,6 +703,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     next: SupervisorSignal,
     lease: ConnectionDriver.EnvironmentConnectionLease,
   ) {
+    if (
+      lease.prepared.closeTransport !== undefined &&
+      ((next._tag === "NetworkChanged" && next.network !== "offline") ||
+        (next._tag === "Wakeup" &&
+          (next.reason === "network-changed" ||
+            next.reason === "application-active" ||
+            next.reason === "application-active-probe" ||
+            next.reason === "application-active-long")))
+    ) {
+      return "reset" as const;
+    }
     if (next._tag === "DisconnectRequested") {
       return "end" as const;
     }
@@ -1052,7 +1088,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
     }
     const currentIntent = yield* Ref.get(intent);
-    if (!currentIntent.desired || (currentIntent.network === "offline" && !ignoreOffline)) {
+    if (
+      !currentIntent.desired ||
+      (yield* Ref.get(activityStatus)) === "suspended" ||
+      (currentIntent.network === "offline" && !ignoreOffline)
+    ) {
       return {
         _tag: "Interrupted",
         established: false,
@@ -1095,6 +1135,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       refusedRouteIds,
     });
 
+    // Only the winning, authenticated lease may be selected for local consent.
+    const closeDiagnostics = connectedLease.session.activateDiagnostics?.();
     const connectedExit = yield* Effect.raceFirst(
       connectedLease.session.closed.pipe(
         Effect.mapError((error): TracedAttemptFailure => ({
@@ -1108,7 +1150,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           attemptSpan: active.attemptSpan,
         })),
       ),
-    ).pipe(Effect.exit);
+    ).pipe(Effect.ensuring(Effect.sync(() => closeDiagnostics?.())), Effect.exit);
     const connectedForMs = (yield* Clock.currentTimeMillis) - connectedAt;
     if (Exit.isSuccess(connectedExit)) {
       return {
@@ -1138,6 +1180,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         },
       }),
     );
+    yield* invalidateRoute?.(connectedLease.prepared, outcome.failure.error) ?? Effect.void;
     return outcome;
   }, Effect.ensuring(clearLease));
 
@@ -1196,10 +1239,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         pendingRetry = Option.none();
       }
       const currentIntent = yield* Ref.get(intent);
+      if ((yield* Ref.get(activityStatus)) === "suspended") {
+        resetRetryLadder();
+        yield* clearLease;
+        yield* suspendWarmRoutes;
+        yield* setState(
+          currentIntent.desired
+            ? offlineState(currentIntent, generation, 0, null)
+            : availableState(currentIntent, generation),
+        );
+        yield* waitForSignal;
+        continue;
+      }
       if (!currentIntent.desired) {
         resetRetryLadder();
         latestFailure = null;
         yield* clearLease;
+        yield* suspendWarmRoutes;
         yield* setState(availableState(currentIntent, generation));
         yield* waitForSignal;
         continue;
@@ -1359,18 +1415,46 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Ref.modify(intent, (current) => {
       const next = targetNetwork(network);
       return current.network === next
-        ? [false, current]
-        : ([true, { ...current, network: next }] as const);
+        ? ["unchanged" as const, current]
+        : ([
+            current.network === "offline" && next === "online" ? "recovered" : "changed",
+            { ...current, network: next },
+          ] as const);
     }).pipe(
-      Effect.flatMap((changed) =>
-        changed
+      Effect.flatMap((change) =>
+        change !== "unchanged"
           ? (network === "offline" ? Effect.void : forgetSilentRoutes).pipe(
+              Effect.andThen(
+                change === "recovered"
+                  ? Ref.get(activityStatus).pipe(
+                      Effect.flatMap((status) =>
+                        status === "active" ? retryFailedRoutes : Effect.void,
+                      ),
+                    )
+                  : Effect.void,
+              ),
               Effect.andThen(signal({ _tag: "NetworkChanged", network })),
             )
           : Effect.void,
       ),
     );
   // A restarted listener may have missed changes while it was down.
+  yield* keepRunning(
+    "activity-listener",
+    activity.changes.pipe(
+      Stream.runForEach((next) =>
+        Ref.getAndSet(activityStatus, next).pipe(
+          Effect.flatMap((previous) =>
+            previous === next
+              ? Effect.void
+              : signal({
+                  _tag: next === "suspended" ? "DisconnectRequested" : "ConnectRequested",
+                }),
+          ),
+        ),
+      ),
+    ),
+  );
   yield* keepRunning(
     "network-listener",
     connectivity.changes.pipe(Stream.runForEach(applyNetwork)),

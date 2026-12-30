@@ -39,6 +39,8 @@ export interface ThreadQueueWorkflowState {
   readonly queuedRuns: ReadonlyArray<QueuedThreadRun>;
   readonly isHeld: boolean;
   readonly canPromoteToSteer: boolean;
+  /** False only when the attached provider explicitly forbids steering with attachments. */
+  readonly activeSteeringAcceptsAttachments: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
   readonly canSendNow: boolean;
@@ -116,11 +118,15 @@ export function threadCanSteer(
     readonly compactCommandIsActive: boolean;
     readonly compactionRunning: boolean;
     readonly activeRunId: Run["id"] | null | undefined;
+    readonly hasAttachments?: boolean;
   },
 ): boolean {
   const turns = projection && resolveThreadProviderSession(projection)?.capabilities.turns;
   // A steer submitted before the session attaches can wait for its provider turn.
   if (turns && !supportsSteering(turns)) return false;
+  if (turns && input.hasAttachments && turns.activeSteeringAcceptsAttachments === false) {
+    return false;
+  }
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
     compactionRunning: input.compactionRunning,
@@ -181,12 +187,26 @@ export function deriveThreadQueueWorkflowState(
   );
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+  const activeAttemptId = activeRun?.activeAttemptId;
+  const providerTurn =
+    activeAttemptId == null
+      ? undefined
+      : projection.providerTurns.findLast((turn) => turn.runAttemptId === activeAttemptId);
+  // The host can attach the session before turn.started. Park input only in that
+  // gap, not after the turn ended or when a reconnect omitted a known turn.
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
-    activeRun.activeAttemptId !== null &&
-    projection.providerTurns.some(
-      (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
-    );
+    activeAttemptId != null &&
+    (providerTurn?.status === "running" ||
+      (providerTurn === undefined &&
+        session?.status === "running" &&
+        projection.attempts.some(
+          (attempt) =>
+            attempt.id === activeAttemptId &&
+            attempt.runId === activeRun.id &&
+            attempt.status === "running" &&
+            attempt.providerTurnId === null,
+        )));
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -218,6 +238,7 @@ export function deriveThreadQueueWorkflowState(
       ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
         (capabilities === undefined || canSteer)) ||
       (hasSteerableProviderTurn && canSteer),
+    activeSteeringAcceptsAttachments: capabilities?.activeSteeringAcceptsAttachments !== false,
     promoteSkipsCompaction,
   };
 }

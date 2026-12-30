@@ -1372,6 +1372,19 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:hidden-thread-tags:${environmentId}`),
     ),
   );
+  const folderThreadTagsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ReadonlyArray<string> => {
+      const settings = get(settingsValueAtom(environmentId));
+      const raw = settings?.folderThreadTags ?? [];
+      return [...new Set(raw.map((tag) => tag.trim()).filter((tag) => tag !== ""))];
+    }).pipe(
+      Atom.withEquality(
+        (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+          a === b || (a.length === b.length && a.every((tag, index) => tag === b[index])),
+      ),
+      Atom.withLabel(`environment-data:server:folder-thread-tags:${environmentId}`),
+    ),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
@@ -1530,6 +1543,7 @@ export function createServerEnvironmentAtoms<R, E>(
     updateStateAtom,
     settingsValueAtom,
     hiddenThreadTagsAtom,
+    folderThreadTagsAtom,
     usageModelFilterAtom,
     providersValueAtom,
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -1806,6 +1820,7 @@ export function createServerEnvironmentAtoms<R, E>(
             input.cwd ?? null,
             input.fresh ?? false,
             input.refreshModels ?? false,
+            input.refreshUsageLimits ?? false,
             input.modelCatalogOnly ?? false,
           ]),
       },
@@ -2037,6 +2052,36 @@ export function createServerEnvironmentAtoms<R, E>(
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,
       },
+    }),
+    listPlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:list",
+      tag: WS_METHODS.pluginsList,
+    }),
+    reloadPlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:reload",
+      tag: WS_METHODS.pluginsReload,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    setPluginEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:set-enabled",
+      tag: WS_METHODS.pluginsSetEnabled,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    updatePluginConfig: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:update-config",
+      tag: WS_METHODS.pluginsUpdateConfig,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    callPlugin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:call",
+      tag: WS_METHODS.pluginsCall,
+    }),
+    readPluginPage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:plugins:read-page",
+      tag: WS_METHODS.pluginsReadPage,
     }),
   };
 }

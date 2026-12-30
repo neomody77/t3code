@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { deriveRunActivity } from "./runActivity.ts";
 import {
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
@@ -101,6 +102,7 @@ function queueWorkflowStatesEqual(
     left.isHeld === right.isHeld &&
     left.canSendNow === right.canSendNow &&
     left.canPromoteToSteer === right.canPromoteToSteer &&
+    left.activeSteeringAcceptsAttachments === right.activeSteeringAcceptsAttachments &&
     left.promoteSkipsCompaction === right.promoteSkipsCompaction &&
     left.queuedRuns.length === right.queuedRuns.length &&
     left.queuedRuns.every(
@@ -219,8 +221,8 @@ function sameVisibleTurnItemStructure(before: VisibleTurnItem, after: VisibleTur
   );
 }
 
-function isStreamingAssistantMessage(visibleItem: VisibleTurnItem): boolean {
-  return visibleItem.item.type === "assistant_message" && visibleItem.item.streaming;
+function* newestItems(items: readonly VisibleTurnItem[]) {
+  for (let i = items.length - 1; i >= 0; i--) yield items[i]!.item;
 }
 
 /** Whether `next` only streams more text into assistant messages that were already streaming. */
@@ -228,15 +230,24 @@ function sameApartFromStreamedAssistantText(
   previous: OrchestrationV2ThreadProjection["visibleTurnItems"],
   next: OrchestrationV2ThreadProjection["visibleTurnItems"],
 ): boolean {
-  return sameProjectionArray(
-    previous,
-    next,
-    (before, after) =>
-      before === after ||
-      (isStreamingAssistantMessage(before) &&
-        isStreamingAssistantMessage(after) &&
-        sameVisibleTurnItemStructure(before, after)),
-  );
+  return sameProjectionArray(previous, next, (before, after) => {
+    if (before.item === after.item) return sameVisibleTurnItemStructure(before, after);
+    if (
+      before.item.type !== "assistant_message" ||
+      !before.item.streaming ||
+      after.item.type !== "assistant_message" ||
+      !after.item.streaming ||
+      !sameVisibleTurnItemStructure(before, after)
+    )
+      return false;
+    // At the tail the streaming flag alone owns the slot.
+    if (after === next.at(-1)) return true;
+    const runId = after.item.runId;
+    return (
+      deriveRunActivity(newestItems(previous), runId).streaming ===
+      deriveRunActivity(newestItems(next), runId).streaming
+    );
+  });
 }
 
 /**
@@ -415,7 +426,13 @@ export function createEnvironmentThreadDetailAtoms<E>(
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
     let previous: Pick<
       OrchestrationV2ThreadProjection,
-      "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
+      | "thread"
+      | "runs"
+      | "attempts"
+      | "messages"
+      | "providerThreads"
+      | "providerSessions"
+      | "providerTurns"
     > | null = null;
     let value: ThreadQueueWorkflowState | null = null;
     return Atom.make((get) => {
@@ -427,6 +444,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
         previous === null ||
         projection.thread !== previous.thread ||
         projection.runs !== previous.runs ||
+        projection.attempts !== previous.attempts ||
         projection.messages !== previous.messages ||
         projection.providerThreads !== previous.providerThreads ||
         projection.providerSessions !== previous.providerSessions ||
@@ -434,9 +452,24 @@ export function createEnvironmentThreadDetailAtoms<E>(
       ) {
         const next = deriveThreadQueueWorkflowState(projection);
         if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
-        const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
-          projection;
-        previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
+        const {
+          thread,
+          runs,
+          attempts,
+          messages,
+          providerThreads,
+          providerSessions,
+          providerTurns,
+        } = projection;
+        previous = {
+          thread,
+          runs,
+          attempts,
+          messages,
+          providerThreads,
+          providerSessions,
+          providerTurns,
+        };
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
@@ -484,21 +517,33 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue-count:${key}`));
   });
 
-  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+  const subagentsSourceAtomFamily = Atom.family((key: string) => {
     let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
-    let value: ThreadTurnSubagents | null = null;
     return Atom.make((get) => {
       const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
       if (projection === null) {
         previous = null;
-        value = null;
       } else if (
         projection.runs !== previous?.runs ||
         projection.subagents !== previous?.subagents
       ) {
-        const { runs, subagents } = projection;
-        previous = { runs, subagents };
-        value = deriveThreadTurnSubagents(previous);
+        previous = { runs: projection.runs, subagents: projection.subagents };
+      }
+      return previous;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-subagents-source:${key}`));
+  });
+
+  const turnSubagentsAtomFamily = Atom.family((key: string) => {
+    let previous: Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> | null = null;
+    let value: ThreadTurnSubagents | null = null;
+    return Atom.make((get) => {
+      const source = get(subagentsSourceAtomFamily(key));
+      if (source === null) {
+        previous = null;
+        value = null;
+      } else if (source !== previous) {
+        previous = source;
+        value = deriveThreadTurnSubagents(source);
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-turn-subagents:${key}`));
@@ -633,6 +678,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),
+    subagentsSourceAtom: (ref: ScopedThreadRef) => subagentsSourceAtomFamily(threadKey(ref)),
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),

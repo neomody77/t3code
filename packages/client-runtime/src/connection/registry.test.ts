@@ -35,6 +35,7 @@ import {
   RelayConnectionRegistration,
   SshConnectionProfile,
   SshConnectionRegistration,
+  TailcatConnectionProfile,
   type ConnectionCredential,
   type ConnectionProfile,
 } from "./catalog.ts";
@@ -2337,6 +2338,61 @@ describe("EnvironmentRegistry routes", () => {
         expect(entry?.target).toEqual(LAN_TARGET);
         expect(entry?.alternateRoutes ?? []).toEqual([]);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("removes Tailcat secrets when removing a Tailcat route or environment", () =>
+    Effect.gen(function* () {
+      const removedIds: Array<string> = [];
+      const tailcatGateway = ClientCapabilities.TailcatGateway.of({
+        open: () => Effect.never,
+        saveAddress: () => Effect.void,
+        removeAddress: (id) =>
+          Effect.sync(() => {
+            removedIds.push(id);
+          }),
+      });
+      const tcA = new BearerConnectionTarget({
+        environmentId: LAN_TARGET.environmentId,
+        label: "Desk",
+        connectionId: `tailcat:${LAN_TARGET.environmentId}:3773:1111111111111111`,
+      });
+      const tcB = new BearerConnectionTarget({
+        environmentId: LAN_TARGET.environmentId,
+        label: "Desk",
+        connectionId: `tailcat:${LAN_TARGET.environmentId}:3773:2222222222222222`,
+      });
+      const profileA = new TailcatConnectionProfile({
+        connectionId: tcA.connectionId,
+        environmentId: tcA.environmentId,
+        label: "Desk",
+        remotePort: 3773,
+      });
+      const profileB = new TailcatConnectionProfile({
+        connectionId: tcB.connectionId,
+        environmentId: tcB.environmentId,
+        label: "Desk",
+        remotePort: 3773,
+      });
+      const harness = yield* makeHarness(
+        [tcA, tcB],
+        [profileA, profileB],
+        [
+          [tcA.connectionId, BEARER_CREDENTIAL],
+          [tcB.connectionId, BEARER_CREDENTIAL],
+        ],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.removeRoute(tcA.environmentId, tcA.connectionId);
+        expect(removedIds).toEqual([tcA.connectionId]);
+        yield* registry.remove(tcB.environmentId);
+        expect(removedIds).toEqual([tcA.connectionId, tcB.connectionId]);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(ClientCapabilities.TailcatGateway, tailcatGateway),
+        Effect.scoped,
+      );
     }),
   );
 });

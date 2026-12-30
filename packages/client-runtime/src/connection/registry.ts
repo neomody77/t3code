@@ -222,6 +222,7 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const tailcat = yield* Effect.serviceOption(ClientCapabilities.TailcatGateway);
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
@@ -903,6 +904,8 @@ export const make = Effect.gen(function* () {
       const profile = Option.getOrNull(route.profile);
       if (profile !== null && isSshConnectionProfile(profile)) {
         yield* disconnectSsh(environmentId, profile);
+      } else {
+        yield* removeTailcatSecret(route);
       }
     }
   });
@@ -910,6 +913,14 @@ export const make = Effect.gen(function* () {
   const remove = Effect.fn("EnvironmentRegistry.remove")(function* (environmentId: EnvironmentId) {
     return yield* withLeaseLock(environmentId, removeLocked(environmentId));
   });
+
+  const removeTailcatSecret = (route: ConnectionRoute) => {
+    const profile = Option.getOrNull(route.profile);
+    if (profile?._tag !== "TailcatConnectionProfile" || Option.isNone(tailcat)) {
+      return Effect.void;
+    }
+    return tailcat.value.removeAddress(profile.connectionId).pipe(Effect.ignore);
+  };
 
   const disconnectSsh = (environmentId: EnvironmentId, profile: SshConnectionProfile) =>
     ssh.disconnect(profile.target).pipe(
@@ -1008,6 +1019,8 @@ export const make = Effect.gen(function* () {
         const profile = Option.getOrNull(route.profile);
         if (profile !== null && isSshConnectionProfile(profile)) {
           yield* disconnectSsh(environmentId, profile);
+        } else {
+          yield* removeTailcatSecret(route);
         }
       }),
     );

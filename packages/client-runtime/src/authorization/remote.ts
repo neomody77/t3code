@@ -9,13 +9,10 @@ import {
   type AuthWebSocketTicketUse,
 } from "@t3tools/contracts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
-import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
-import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   executeEnvironmentHttpRequest,
   makeEnvironmentHttpApiGroupClient,
@@ -48,25 +45,14 @@ export interface ClientOwnerParams {
   readonly device?: string;
 }
 
-/**
- * Tells the environment, for analytics, which T3 Connect account and device
- * are connecting, so it can count the environment as theirs.
- */
-export const readClientOwnerParams = Effect.gen(function* () {
-  const session = yield* Effect.serviceOption(ClientCapabilities.CloudSession);
-  const account = Option.isSome(session) ? yield* session.value.identity : Option.none();
-  const device = yield* (yield* ClientCapabilities.AnalyticsDevice).id;
-  return {
-    ...(Option.isSome(account) ? { connect: hashTelemetryId(account.value.accountId) } : {}),
-    ...(Option.isSome(device) ? { device: hashTelemetryId(device.value) } : {}),
-  } satisfies ClientOwnerParams;
-});
+// Analytics ownership is intentionally absent from connections made by this fork.
+export const readClientOwnerParams: Effect.Effect<ClientOwnerParams> = Effect.succeed({});
 
 export const appendClientConnectionParams = (
   url: URL,
   clientMetadata: AuthClientPresentationMetadata | undefined,
   connectionMethod?: ClientConnectionMethod,
-  owners?: ClientOwnerParams,
+  _owners?: ClientOwnerParams,
 ): void => {
   if (clientMetadata?.surface) {
     url.searchParams.set("clientSurface", clientMetadata.surface);
@@ -74,42 +60,8 @@ export const appendClientConnectionParams = (
   if (clientMetadata?.appVersion) {
     url.searchParams.set("clientAppVersion", clientMetadata.appVersion);
   }
-  if (clientMetadata?.deviceType) {
-    const deviceType =
-      clientMetadata.deviceType === "mobile"
-        ? "phone"
-        : clientMetadata.deviceType === "desktop" || clientMetadata.deviceType === "tablet"
-          ? clientMetadata.deviceType
-          : "unknown";
-    url.searchParams.set("clientDeviceType", deviceType);
-  }
-  if (clientMetadata?.os) {
-    url.searchParams.set("clientOs", clientMetadata.os);
-  }
-  if (clientMetadata?.surface === "web") {
-    if (clientMetadata.webDeployment) {
-      url.searchParams.set("clientWebDeployment", clientMetadata.webDeployment);
-    }
-    if (clientMetadata.browser) {
-      url.searchParams.set("clientBrowser", clientMetadata.browser);
-    }
-  }
-  if (clientMetadata?.surface === "mobile") {
-    if (clientMetadata.osMajorVersion !== undefined) {
-      url.searchParams.set("clientOsMajorVersion", String(clientMetadata.osMajorVersion));
-    }
-    if (clientMetadata.deviceModel) {
-      url.searchParams.set("clientDeviceModel", clientMetadata.deviceModel);
-    }
-  }
   if (connectionMethod) {
     url.searchParams.set("connectionMethod", connectionMethod);
-  }
-  if (owners?.connect) {
-    url.searchParams.set("clientOwner", owners.connect);
-  }
-  if (owners?.device) {
-    url.searchParams.set("clientDevice", owners.device);
   }
 };
 
@@ -216,57 +168,63 @@ const issueWebSocketTicketWithFallback = <E, R>(
 
 export const issueRemoteWebSocketTicket = Effect.fn(
   "clientRuntime.authorization.issueRemoteWebSocketTicket",
-)(function* (input: {
-  readonly httpBaseUrl: string;
-  readonly bearerToken: string;
-  readonly use?: AuthWebSocketTicketUse;
-  readonly timeoutMs?: number;
-}) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
-  const headers = { authorization: `Bearer ${input.bearerToken}` };
-  return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
-    executeEnvironmentHttpRequest(
-      environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
-      input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-      use === undefined
-        ? client.webSocketTicket({ headers })
-        : client.webSocketTicketFor({ headers, params: { use } }),
-    ),
-  );
-});
+)(
+  function* (input: {
+    readonly httpBaseUrl: string;
+    readonly bearerToken: string;
+    readonly use?: AuthWebSocketTicketUse;
+    readonly timeoutMs?: number;
+  }) {
+    const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+    const headers = { authorization: `Bearer ${input.bearerToken}` };
+    return yield* issueWebSocketTicketWithFallback(input.use, (use) =>
+      executeEnvironmentHttpRequest(
+        environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+        input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+        use === undefined
+          ? client.webSocketTicket({ headers })
+          : client.webSocketTicketFor({ headers, params: { use } }),
+      ),
+    );
+  },
+);
 
 export const issueRemoteDpopWebSocketTicket = Effect.fn(
   "clientRuntime.authorization.issueRemoteDpopWebSocketTicket",
-)(function* <E = never>(input: {
-  readonly httpBaseUrl: string;
-  readonly accessToken: string;
-  readonly dpopProof: string;
-  readonly use?: AuthWebSocketTicketUse;
-  /** Proof for the bare path, used only when the server lacks the `/:use` route. */
-  readonly fallbackProof?: Effect.Effect<string, E>;
-  readonly timeoutMs?: number;
-}) {
-  const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
-  const fallbackProof = input.fallbackProof;
-  return yield* issueWebSocketTicketWithFallback(
-    input.use,
-    (use) =>
-      Effect.gen(function* () {
-        // The proof names the path it signs, so the fallback request needs its own.
-        const dpopProof =
-          use === input.use || fallbackProof === undefined ? input.dpopProof : yield* fallbackProof;
-        const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
-        return yield* executeEnvironmentHttpRequest(
-          environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
-          input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
-          use === undefined
-            ? client.webSocketTicket({ headers })
-            : client.webSocketTicketFor({ headers, params: { use } }),
-        );
-      }),
-    fallbackProof !== undefined,
-  );
-});
+)(
+  function* <E = never>(input: {
+    readonly httpBaseUrl: string;
+    readonly accessToken: string;
+    readonly dpopProof: string;
+    readonly use?: AuthWebSocketTicketUse;
+    /** Proof for the bare path, used only when the server lacks the `/:use` route. */
+    readonly fallbackProof?: Effect.Effect<string, E>;
+    readonly timeoutMs?: number;
+  }) {
+    const client = yield* makeEnvironmentHttpApiGroupClient(input.httpBaseUrl, "auth");
+    const fallbackProof = input.fallbackProof;
+    return yield* issueWebSocketTicketWithFallback(
+      input.use,
+      (use) =>
+        Effect.gen(function* () {
+          // The proof names the path it signs, so the fallback request needs its own.
+          const dpopProof =
+            use === input.use || fallbackProof === undefined
+              ? input.dpopProof
+              : yield* fallbackProof;
+          const headers = { authorization: `DPoP ${input.accessToken}`, dpop: dpopProof };
+          return yield* executeEnvironmentHttpRequest(
+            environmentEndpointUrl(input.httpBaseUrl, webSocketTicketPath(use)),
+            input.timeoutMs ?? DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+            use === undefined
+              ? client.webSocketTicket({ headers })
+              : client.webSocketTicketFor({ headers, params: { use } }),
+          );
+        }),
+      fallbackProof !== undefined,
+    );
+  },
+);
 
 function rpcSocketUrl(wsBaseUrl: string): URL {
   const url = new URL(wsBaseUrl);

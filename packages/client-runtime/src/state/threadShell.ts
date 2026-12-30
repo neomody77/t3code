@@ -113,7 +113,7 @@ export function resolveListedAncestorThreadRef(
 
 /** Provider-native
     subagents ask on their parent, so they are skipped. */
-function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
+export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
   const kind = thread.pendingRuntimeRequest?.kind;
   if (
     kind === undefined ||
@@ -793,6 +793,80 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-navigation-thread-shells"));
 
+  // Quiet subagent children grouped by parent thread; suppresses streaming ticks on running subagents.
+  const subagentChildrenByParentAtomFamily = Atom.family((environmentId: EnvironmentId) => {
+    const previousById = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    const grouped = Atom.make((get) => {
+      const next = new Map<ThreadId, OrchestrationV2ThreadShell[]>();
+      const seen = new Set<ThreadId>();
+      for (const raw of get(environmentThreadsAtom(environmentId))) {
+        if (raw.lineage.relationshipToParent !== "subagent") continue;
+        if (raw.lineage.sideChat === true) continue;
+        const parentId = raw.lineage.parentThreadId;
+        if (parentId === null || parentId === raw.id) continue;
+        seen.add(raw.id);
+        const previous = previousById.get(raw.id);
+        const thread =
+          previous !== undefined &&
+          threadRuntimeIsActive(presentThreadShell(environmentId, raw).runtime) &&
+          previous.itemCount > 0 === raw.itemCount > 0 &&
+          previous.visibleItemCount > 0 === raw.visibleItemCount > 0 &&
+          sameWireThreadShell(
+            {
+              ...previous,
+              updatedAt: raw.updatedAt,
+              itemCount: raw.itemCount,
+              visibleItemCount: raw.visibleItemCount,
+              latestVisibleMessage: raw.latestVisibleMessage,
+            },
+            raw,
+          )
+            ? previous
+            : raw;
+        previousById.set(raw.id, thread);
+        const existing = next.get(parentId);
+        if (existing) existing.push(thread);
+        else next.set(parentId, [thread]);
+      }
+      for (const id of previousById.keys()) {
+        if (!seen.has(id)) previousById.delete(id);
+      }
+      return next;
+    });
+    return Atom.withEquality(grouped, (previous, next) => {
+      if (next.size !== previous.size) return false;
+      for (const [parentId, children] of next) {
+        const prevChildren = previous.get(parentId);
+        if (prevChildren === undefined || !arrayElementsEqual(prevChildren, children)) return false;
+      }
+      return true;
+    }).pipe(Atom.withLabel(`environment-subagent-children-by-parent:${environmentId}`));
+  });
+
+  // Descendant subagent shells under a thread (direct children and nested sub-subagents).
+  const descendantSubagentsAtomFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    return Atom.make((get) => {
+      const childrenByParent = get(subagentChildrenByParentAtomFamily(ref.environmentId));
+      if (!childrenByParent.has(ref.threadId)) return EMPTY_THREADS;
+      const seen = new Set<ThreadId>([ref.threadId]);
+      const queue: ThreadId[] = [ref.threadId];
+      const next: OrchestrationV2ThreadShell[] = [];
+      for (const parentId of queue) {
+        for (const child of childrenByParent.get(parentId) ?? []) {
+          if (seen.has(child.id)) continue;
+          seen.add(child.id);
+          next.push(child);
+          queue.push(child.id);
+        }
+      }
+      return next;
+    }).pipe(
+      Atom.withEquality(arrayElementsEqual<OrchestrationV2ThreadShell>),
+      Atom.withLabel(`environment-descendant-subagents:${key}`),
+    );
+  });
+
   return {
     environmentThreadsAtom,
     environmentThreadIndexAtom,
@@ -812,6 +886,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
+    descendantSubagentsAtom: (ref: ScopedThreadRef) =>
+      descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
   };
 }

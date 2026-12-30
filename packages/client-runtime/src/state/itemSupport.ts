@@ -32,6 +32,21 @@ export const EMPTY_V2_ITEM_SUPPORT: V2ItemSupport = Object.freeze({
   contextTransfer: null,
 });
 
+export function subagentForItem(
+  projection: Pick<Projection, "subagents">,
+  item: Projection["turnItems"][number],
+) {
+  if (item.type !== "subagent") return undefined;
+  return projection.subagents.findLast(
+    (agent) =>
+      agent.id === item.subagentId &&
+      agent.threadId === item.threadId &&
+      agent.runId === item.runId &&
+      agent.origin === item.origin &&
+      agent.childThreadId === item.childThreadId,
+  );
+}
+
 export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId): V2ItemSupport {
   const item =
     projection.turnItems.find((candidate) => candidate.id === itemId) ??
@@ -79,10 +94,7 @@ export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId)
     item.type === "checkpoint"
       ? (projection.checkpoints.find((candidate) => candidate.id === item.checkpointId) ?? null)
       : null;
-  const subagent =
-    item.type === "subagent"
-      ? (projection.subagents.find((candidate) => candidate.id === item.subagentId) ?? null)
-      : null;
+  const subagent = subagentForItem(projection, item) ?? null;
   const contextHandoff =
     item.type === "handoff"
       ? (projection.contextHandoffs.find((candidate) => candidate.id === item.contextHandoffId) ??

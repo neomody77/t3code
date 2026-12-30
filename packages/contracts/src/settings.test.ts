@@ -160,13 +160,16 @@ describe("ServerSettings usage price overrides", () => {
   });
 });
 
-it("drops a hand-edited non-string hidden tag and keeps the rest of the settings", () => {
+it("drops a hand-edited non-string hidden or folder tag and keeps the rest of the settings", () => {
   const settings = decodeServerSettings({
     hiddenThreadTags: ["private", 123],
     hideTaggedThreads: true,
+    folderThreadTags: ["reference", 456],
   });
   expect(settings.hiddenThreadTags).toEqual(["private"]);
   expect(settings.hideTaggedThreads).toBe(true);
+  expect(settings.folderThreadTags).toEqual(["reference"]);
+  expect(decodeServerSettings({}).folderThreadTags).toEqual([]);
 });
 
 describe("ServerSettings secret providers", () => {

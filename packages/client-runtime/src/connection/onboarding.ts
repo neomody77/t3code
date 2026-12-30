@@ -32,6 +32,7 @@ import {
   DpopConnectionCredential,
   SshConnectionProfile,
   SshConnectionRegistration,
+  TailcatConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import { mapRemoteEnvironmentError } from "./errors.ts";
@@ -45,6 +46,7 @@ import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
+import { isTailcatPairingUrl, parseTailcatPairingUrl, tailcatConnectionId } from "./tailcat.ts";
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;
@@ -206,6 +208,89 @@ export const preparePairingRegistration = Effect.fn(
 const registerPairingConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerPairingConnection",
 )(function* (input: PairingConnectionInput) {
+  if (input.pairingUrl !== undefined && isTailcatPairingUrl(input.pairingUrl)) {
+    const parsed = yield* Effect.try({
+      try: () => parseTailcatPairingUrl(input.pairingUrl!),
+      catch: () =>
+        new ConnectionBlockedError({
+          reason: "configuration",
+          ...translatableDetail(
+            msg(
+              "The Tailcat pairing link is invalid or incomplete. Create a new link on the host.",
+            ),
+          ),
+        }),
+    });
+    if (
+      input.expectedEnvironmentId !== undefined &&
+      input.expectedEnvironmentId !== parsed.expectedEnvironmentId
+    ) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("The Tailcat link belongs to a different environment.")),
+      });
+    }
+    const gateway = yield* ClientCapabilities.TailcatGateway;
+    const connectionId = tailcatConnectionId(
+      parsed.expectedEnvironmentId,
+      parsed.remotePort,
+      parsed.address,
+    );
+    const endpointHint =
+      gateway.describeAddress === undefined
+        ? undefined
+        : yield* gateway
+            .describeAddress(parsed.address)
+            .pipe(Effect.orElseSucceed(() => undefined));
+    const trimmedHint = endpointHint?.trim() || undefined;
+    const registration = yield* Effect.acquireUseRelease(
+      gateway.open({ connectionId, address: parsed.address, remotePort: parsed.remotePort }),
+      (transport) =>
+        Effect.gen(function* () {
+          const paired = yield* preparePairingRegistration({
+            host: transport.httpBaseUrl,
+            pairingCode: parsed.pairingCode,
+            expectedEnvironmentId: parsed.expectedEnvironmentId,
+          });
+          return new BearerConnectionRegistration({
+            target: new BearerConnectionTarget({ ...paired.target, connectionId }),
+            profile: new TailcatConnectionProfile({
+              connectionId,
+              environmentId: paired.target.environmentId,
+              label: paired.target.label,
+              remotePort: parsed.remotePort,
+              ...(trimmedHint !== undefined ? { endpointHint: trimmedHint } : {}),
+            }),
+            credential: paired.credential,
+          });
+        }),
+      (transport) => transport.close,
+    );
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const existingEntry = (yield* SubscriptionRef.get(registry.entries)).get(
+      registration.target.environmentId,
+    );
+    const alreadyHadRoute =
+      existingEntry !== undefined &&
+      connectionRoutes(existingEntry).some(
+        (route) =>
+          route.target._tag === "BearerConnectionTarget" &&
+          route.target.connectionId === connectionId,
+      );
+    yield* gateway.saveAddress(connectionId, parsed.address);
+    yield* registry
+      .register(registration)
+      .pipe(
+        Effect.tapError(() =>
+          alreadyHadRoute ? Effect.void : gateway.removeAddress(connectionId).pipe(Effect.ignore),
+        ),
+      );
+    yield* registry.setCompatibility(registration.target.environmentId, null);
+    yield* registry
+      .setEnabled(registration.target.environmentId, true)
+      .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+    return registration.target.environmentId;
+  }
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;

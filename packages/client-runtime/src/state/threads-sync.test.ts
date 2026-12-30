@@ -2,6 +2,7 @@ import {
   EnvironmentAuthorizationError,
   EnvironmentId,
   EventId,
+  GuestMessageId,
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -1013,6 +1014,67 @@ describe("EnvironmentThreads", () => {
       turnItems: [item],
       visibleTurnItems: [localRow(item, 0)],
     });
+    it.effect("restores cached context only for a unique local user message", () =>
+      Effect.gen(function* () {
+        const prompt = {
+          ...command("prompt", "completed"),
+          type: "user_message" as const,
+          messageId: MessageId.make("prompt"),
+          inputIntent: "turn_start" as const,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          text: "Do the work",
+          attachments: [],
+        };
+        const context = { version: 1 as const, records: [] };
+        const message = {
+          ...prompt,
+          id: prompt.messageId,
+          role: "user" as const,
+          streaming: false,
+          createdAt: at,
+          context,
+        };
+        const inherited = {
+          ...localRow({ ...prompt, threadId: parentThreadId }, 0),
+          sourceThreadId: parentThreadId,
+          visibility: "inherited" as const,
+        };
+        const cached = {
+          ...cachedItem(prompt),
+          messages: [message],
+          visibleTurnItems: [inherited, localRow({ ...prompt }, 1)],
+        };
+        const load = Effect.fnUntraced(function* (projection: OrchestrationV2ThreadProjection) {
+          const harness = yield* makeHarness({ cached: projection });
+          const state = yield* SubscriptionRef.get(harness.threadState);
+          expect(state.sequence).toBe(CACHED_SNAPSHOT_SEQUENCE);
+          return Option.getOrThrow(state.data);
+        });
+        const restored = yield* load(cached);
+        expect(restored.turnItems[0]).toMatchObject({ context });
+        expect(restored.visibleTurnItems[1]?.item).toMatchObject({ context });
+        expect(restored.visibleTurnItems[0]).toBe(inherited);
+        const compact = yield* load({ ...cachedItem(prompt), messages: [message] });
+        expect(compact.turnItems[0]).toMatchObject({ context });
+        expect(compact.visibleTurnItems[0]?.item).toBe(compact.turnItems[0]);
+        const guest = { guestMessageId: GuestMessageId.make("guest"), name: "Guest", text: "hi" };
+        for (const messages of [
+          [message, { ...message, context: undefined }],
+          [{ ...message, threadId: parentThreadId }],
+          [{ ...message, role: "assistant" as const }],
+          [{ ...message, context: { ...context, guest } }],
+        ]) {
+          const original = { ...cached, messages };
+          expect(yield* load(original)).toBe(original);
+        }
+        const existing = {
+          ...cachedItem({ ...prompt, context: { ...context, guest } }),
+          messages: [message],
+        };
+        expect(yield* load(existing)).toBe(existing);
+      }),
+    );
     const historyPage = (
       request: Parameters<typeof HttpClientResponse.fromWeb>[0],
       items: ReadonlyArray<ReturnType<typeof localRow>>,
