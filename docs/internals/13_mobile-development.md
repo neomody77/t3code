@@ -12,6 +12,10 @@
   Metro bundles the pnpm copy—run `vp i` after editing a local module's TypeScript or changes will
   not appear on device.
 
+## Error messages
+
+Use `ErrorText` (or `NativeErrorText` inside native UI hosts), `ErrorBanner`/error `Notice` and danger `Toast` for visible errors, and `Dialog.error` for error alerts, so long-press/accessibility copying and feedback stay available. Mark error `EmptyState`/`FilePreviewNotice` with `error`; copy only the displayed error text, preserving line breaks and full text behind line limits, without appending hidden diagnostics or credentials.
+
 ## Measuring renders
 
 [`render-counter.ts`](../../apps/mobile/src/features/development/render-counter.ts) loads only when

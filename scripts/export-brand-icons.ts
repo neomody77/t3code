@@ -735,14 +735,18 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
     }
   }
 
+  // The public t3lite icons are checked-in originals, not Icon Composer variants.
+  const path = yield* Path.Path;
   for (const override of DEVELOPMENT_PUBLIC_ICON_OVERRIDES) {
-    const sourceContents = generated.get(override.sourceRelativePath);
-    if (sourceContents === undefined) {
-      return yield* Effect.die(
-        new Error(`Generated development web icon is missing: ${override.sourceRelativePath}`),
+    const source = path.join(repositoryRoot, override.sourceRelativePath);
+    const contents = yield* fs
+      .readFile(source)
+      .pipe(
+        Effect.mapError(
+          (cause) => new IconExportFileSystemError({ operation: "read-file", path: source, cause }),
+        ),
       );
-    }
-    generated.set(override.targetRelativePath, sourceContents);
+    generated.set(override.targetRelativePath, Buffer.from(contents));
   }
 
   if (checkOnly) {

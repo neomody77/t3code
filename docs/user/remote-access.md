@@ -3,7 +3,44 @@
 Connect a phone, browser, or another desktop app to T3 Code running on a different
 machine. That machine must stay running and reachable while you work.
 
+## Built-in Tailcat
+
+This fork defaults to self-hosted access. The mobile app can connect without a
+T3 Account, a Tailscale account, or a separately installed VPN app.
+
+With a Tailcat-enabled host build, run:
+
+```bash
+t3 serve --tailcat
+```
+
+In a portable archive, run the included `Start-T3` launcher instead. Keep its
+window open and the host awake while you work. In the mobile app, open **Add
+Environment** and scan the printed QR code or paste the complete pairing link.
+Confirm the connection in the app. Each link can be used once and expires after
+15 minutes; paired devices keep their own sessions after that link expires.
+Restarting the host prints a fresh pairing link for another device.
+
+Tailcat encrypts the connection and attempts a direct network path. When the
+network prevents direct connections, it uses a DERP relay. The default build
+uses a public relay, which still receives the network connections needed to
+carry encrypted traffic. A relay does not replace device pairing or permission
+checks. Keep pairing links private.
+
+Device identities are generated on first use and retained locally, so the
+archive can be shared before it has been run. Do not redistribute its generated
+`data` directory or copy a running host's identity to a second computer. The
+mobile app stores its connection secrets in system secure storage.
+
+Built-in Tailcat requires the native mobile build. A browser can continue using
+an ordinary HTTP/HTTPS route, but cannot open a Tailcat pairing link directly.
+Cloud push notifications are not provided by Tailcat. Cross-environment PR
+routing and shareable HTTP/MCP addresses are not available through this route.
+
 ## T3 Connect
+
+The following account-based option applies to upstream or explicitly
+cloud-enabled builds; it is disabled by default in this fork.
 
 T3 Connect makes an environment available to your other devices without setting
 up router forwarding. In the desktop app on the host, open **Settings →
@@ -281,9 +318,6 @@ it when it reconnects. Revoke sessions you no longer use in **Settings →
 Sharing & access** on the host, or on a headless host with `t3 auth session list` and
 `t3 auth session revoke <id>`. A desktop that can still sign in over SSH pairs
 again on its next connect.
-
-For Antigravity's Google callback on a remote host, see
-[remote sign-in](./providers-antigravity.md#sign-in-from-a-remote-device).
 
 ## Browser on a remote environment
 

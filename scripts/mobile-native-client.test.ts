@@ -8,10 +8,22 @@ import * as Path from "effect/Path";
 import {
   androidSdk,
   buildRunTitle,
+  bundleId,
+  developmentClientUrl,
   NativeClientError,
   prebuildAndroid,
   remoteBuildState,
 } from "./mobile-native-client.ts";
+
+it("targets the isolated app and encodes the Metro URL in its own launcher scheme", () => {
+  assert.strictEqual(bundleId, "cc.shdev.t3lite.dev");
+  const metro = "http://192.168.1.2:8081/?foo=bar&another=value";
+  const launch = new URL(developmentClientUrl(metro));
+  assert.strictEqual(launch.protocol, "t3lite-dev:");
+  assert.strictEqual(launch.hostname, "expo-development-client");
+  assert.strictEqual(launch.searchParams.get("url"), metro);
+  assert.strictEqual(launch.searchParams.get("disableAutoLaunch"), "1");
+});
 
 const caches = [".gradle/history", "app/.cxx/object"];
 

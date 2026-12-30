@@ -31,7 +31,7 @@ import {
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
 import {
-  BRAND_ASSET_PATHS,
+  T3LITE_BRAND_ASSETS,
   resolveWebAssetBrandForChannel,
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
@@ -2769,16 +2769,16 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
 export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
   if (resolveDesktopUpdateChannel(version) === "nightly") {
     return {
-      macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
+      macIconPng: T3LITE_BRAND_ASSETS.desktopIconPng,
+      linuxIconPng: T3LITE_BRAND_ASSETS.desktopIconPng,
+      windowsIconIco: T3LITE_BRAND_ASSETS.desktopIconIco,
     };
   }
 
   return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-    linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-    windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
+    macIconPng: T3LITE_BRAND_ASSETS.desktopIconPng,
+    linuxIconPng: T3LITE_BRAND_ASSETS.desktopIconPng,
+    windowsIconIco: T3LITE_BRAND_ASSETS.desktopIconIco,
   };
 }
 

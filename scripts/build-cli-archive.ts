@@ -591,6 +591,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
+  readonly tailcat?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -635,6 +636,46 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
+  if (input.tailcat) {
+    const platform =
+      input.platform === "mac" ? "darwin" : input.platform === "win" ? "windows" : "linux";
+    const arch = input.arch === "x64" ? "amd64" : input.arch;
+    const helperName = input.platform === "win" ? "t3-tailcat.exe" : "t3-tailcat";
+    const tailcatRoot = path.join(repoRoot, "packages/tailcat");
+    const helperSource = path.join(tailcatRoot, "bin", `${platform}-${arch}`, helperName);
+    yield* requireInput(helperSource, "Build the matching Tailcat host helper first.");
+    yield* fs.makeDirectory(path.join(contentDir, "libexec"), { recursive: true });
+    yield* fs.copyFile(helperSource, path.join(contentDir, "libexec", helperName));
+    yield* fs.makeDirectory(path.join(contentDir, "licenses"), { recursive: true });
+    for (const name of ["LICENSE", "NOTICE"]) {
+      yield* requireInput(
+        path.join(tailcatRoot, name),
+        "Tailcat distributions require their license and third-party notices.",
+      );
+      yield* fs.copyFile(
+        path.join(tailcatRoot, name),
+        path.join(contentDir, "licenses", `tailcat-${name}`),
+      );
+    }
+    yield* fs.copyFile(path.join(repoRoot, "LICENSE"), path.join(contentDir, "LICENSE"));
+    if (input.platform === "win") {
+      yield* fs.writeFileString(
+        path.join(contentDir, "Start-T3.cmd"),
+        '@echo off\r\nsetlocal\r\ncd /d "%~dp0"\r\n"%~dp0t3.exe" serve --tailcat --base-dir "%~dp0data"\r\npause\r\n',
+      );
+    } else {
+      const launcher = path.join(
+        contentDir,
+        input.platform === "mac" ? "Start-T3.command" : "Start-T3.sh",
+      );
+      yield* fs.writeFileString(
+        launcher,
+        '#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 1\nexec ./t3 serve --tailcat --base-dir "$PWD/data"\n',
+      );
+      yield* fs.chmod(launcher, 0o755);
+      yield* fs.chmod(path.join(contentDir, "libexec", helperName), 0o755);
+    }
+  }
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageRuntimeExternals({
     repoRoot,
@@ -719,6 +760,12 @@ const command = Command.make(
       Flag.withDescription("Release version for the archive name."),
     ),
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("release-cli")),
+    tailcat: Flag.Boolean("tailcat").pipe(
+      Flag.withDescription(
+        "Bundle the Tailcat helper and a portable launcher, without runtime identities or credentials.",
+      ),
+      Flag.withDefault(false),
+    ),
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",

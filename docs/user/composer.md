@@ -44,8 +44,7 @@ Attach up to 100 files per message. Each image can be up to 10 MiB, with at most
 50 MiB each, subject to the environment's upload support and limit. The agent
 receives them on the environment's machine. Provider and model limits still
 apply, including images already in the conversation. A video attachment gives
-the agent a file path; only [Antigravity](./providers-antigravity.md#skills-and-attachments)
-sends supported videos to Gemini models as video.
+the agent a file path.
 
 Uploads begin when you add an attachment. All uploads must finish before the
 message can send. Retry or remove a failed upload. On web and desktop, reloading
@@ -110,6 +109,24 @@ Mobile keeps local copies of draft attachments, so you can preview them and queu
 messages while disconnected. Uploads resume when you reconnect. Drafts and queued
 messages survive app restarts. Signing out of T3 Connect keeps that work on your
 device until you sign back into the same account.
+
+If the connection drops after you send, the host may have received the message
+without confirming it. Mobile checks the conversation when you reconnect. If
+it still can't confirm delivery, choose **Not now** to keep the message queued
+while you check the conversation. **Retry** sends the original message with the
+same ID. **Edit** returns it to the composer as a draft; sending that draft is a
+new request.
+
+## Check a message that appears missing
+
+On the device you sent from, copy the local send log:
+
+- Web and desktop: **Settings → Maintenance → Diagnostics → Local send log → Copy JSONL**.
+- Mobile: **Settings → About → Diagnostics → Copy send log**.
+
+The log keeps the latest 500 send events across environments, including successful sends. A single message can produce several events. Copy it soon after the problem occurs, using the same browser profile and site if you sent from the web. Copying works offline.
+
+The log contains timestamps and identifiers, not message text or file contents. Keep it private. `ack` means the host accepted a message, not that the agent finished it. `reconciled` means the client found the message in the conversation after a missing reply. A missing log entry alone does not prove a message was lost. Clearing the log does not cancel queued messages or delete chat history.
 
 ## Custom models
 

@@ -1,5 +1,13 @@
 # Context in portable handoffs
 
+## Switching providers in t3lite (Go host)
+
+In an existing chat, pick a model from another enabled provider. The selection stays in the draft until you send a message. Sending shares selected conversation text with that provider. If you do not want to share prior context, start a new thread instead. The chat history stays in the same window.
+
+The Go host builds a brief from visible user messages and assistant answers, without another model call. It favors the opening request and recent exchanges within a 64 KiB history budget. Individual long entries may be shortened. Tool output, reasoning, attachment data and unsent queued inputs are not included. On returning to a provider with a usable native session, only the exchanges it missed are included. A fresh context boundary excludes earlier history. Pending requests must be resolved before switching; switching does not interrupt active work.
+
+## T3 Code portable history
+
 T3 Code transfers conversation context when you switch providers, continue through a portable
 restart, or use a fork that the provider cannot resume itself.
 

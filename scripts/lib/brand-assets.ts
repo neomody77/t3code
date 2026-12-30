@@ -37,6 +37,23 @@ export const BRAND_ASSET_PATHS = {
   developmentWebIcon512Png: "assets/dev/blueprint-web-icon-512x512.png",
 } as const;
 
+export const T3LITE_BRAND_ASSETS = {
+  sourceIconPng: "assets/t3lite/source-1024.png",
+  iosIconPng: "assets/t3lite/ios-1024.png",
+  desktopIconPng: "assets/t3lite/desktop-1024.png",
+  desktopIconIco: "assets/t3lite/desktop.ico",
+  desktopIconIcns: "assets/t3lite/desktop.icns",
+  androidAdaptiveForegroundPng: "assets/t3lite/android-adaptive-foreground.png",
+  androidMonochromePng: "assets/t3lite/android-monochrome.png",
+  androidNotificationPng: "assets/t3lite/android-notification-96.png",
+  webFaviconIco: "assets/t3lite/favicon.ico",
+  webFavicon16Png: "assets/t3lite/favicon-16x16.png",
+  webFavicon32Png: "assets/t3lite/favicon-32x32.png",
+  webAppleTouchIconPng: "assets/t3lite/apple-touch-icon.png",
+  webIcon192Png: "assets/t3lite/icon-192x192.png",
+  webIcon512Png: "assets/t3lite/icon-512x512.png",
+} as const;
+
 export type WebAssetBrand = "development" | "nightly" | "production";
 
 export const WEB_ASSET_CHANNELS = ["latest", "nightly"] as const;
@@ -61,31 +78,19 @@ const WEB_ICON_TARGET_FILENAMES = {
   icon512Png: "icon-512x512.png",
 } as const;
 
+const T3LITE_WEB_ICON_SOURCE_PATHS = {
+  faviconIco: T3LITE_BRAND_ASSETS.webFaviconIco,
+  favicon16Png: T3LITE_BRAND_ASSETS.webFavicon16Png,
+  favicon32Png: T3LITE_BRAND_ASSETS.webFavicon32Png,
+  appleTouchIconPng: T3LITE_BRAND_ASSETS.webAppleTouchIconPng,
+  icon192Png: T3LITE_BRAND_ASSETS.webIcon192Png,
+  icon512Png: T3LITE_BRAND_ASSETS.webIcon512Png,
+} as const;
+
 const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
-  development: {
-    faviconIco: BRAND_ASSET_PATHS.developmentWebFaviconIco,
-    favicon16Png: BRAND_ASSET_PATHS.developmentWebFavicon16Png,
-    favicon32Png: BRAND_ASSET_PATHS.developmentWebFavicon32Png,
-    appleTouchIconPng: BRAND_ASSET_PATHS.developmentWebAppleTouchIconPng,
-    icon192Png: BRAND_ASSET_PATHS.developmentWebIcon192Png,
-    icon512Png: BRAND_ASSET_PATHS.developmentWebIcon512Png,
-  },
-  nightly: {
-    faviconIco: BRAND_ASSET_PATHS.nightlyWebFaviconIco,
-    favicon16Png: BRAND_ASSET_PATHS.nightlyWebFavicon16Png,
-    favicon32Png: BRAND_ASSET_PATHS.nightlyWebFavicon32Png,
-    appleTouchIconPng: BRAND_ASSET_PATHS.nightlyWebAppleTouchIconPng,
-    icon192Png: BRAND_ASSET_PATHS.nightlyWebIcon192Png,
-    icon512Png: BRAND_ASSET_PATHS.nightlyWebIcon512Png,
-  },
-  production: {
-    faviconIco: BRAND_ASSET_PATHS.productionWebFaviconIco,
-    favicon16Png: BRAND_ASSET_PATHS.productionWebFavicon16Png,
-    favicon32Png: BRAND_ASSET_PATHS.productionWebFavicon32Png,
-    appleTouchIconPng: BRAND_ASSET_PATHS.productionWebAppleTouchIconPng,
-    icon192Png: BRAND_ASSET_PATHS.productionWebIcon192Png,
-    icon512Png: BRAND_ASSET_PATHS.productionWebIcon512Png,
-  },
+  development: T3LITE_WEB_ICON_SOURCE_PATHS,
+  nightly: T3LITE_WEB_ICON_SOURCE_PATHS,
+  production: T3LITE_WEB_ICON_SOURCE_PATHS,
 } as const satisfies Record<WebAssetBrand, Record<keyof typeof WEB_ICON_TARGET_FILENAMES, string>>;
 
 export function resolveWebIconOverrides(

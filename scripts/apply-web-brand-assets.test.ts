@@ -16,6 +16,26 @@ const WEB_ICON_FILENAMES = [
 ];
 
 it.layer(NodeServices.layer)("apply-web-brand-assets", (it) => {
+  it.effect("uses t3lite artwork for public icons on every channel", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
+      for (const channel of ["development", "nightly", "production"] as const) {
+        const target = yield* fs.makeTempDirectoryScoped();
+        yield* applyWebBrandAssets(channel, target);
+        for (const name of WEB_ICON_FILENAMES) {
+          const expected = yield* fs.readFile(path.join(root, "assets/t3lite", name));
+          assert.deepStrictEqual(yield* fs.readFile(path.join(target, name)), expected);
+          assert.deepStrictEqual(
+            yield* fs.readFile(path.join(root, "apps/web/public", name)),
+            expected,
+          );
+        }
+      }
+    }),
+  );
+
   it.effect("copies the icons into an absolute target directory as given", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

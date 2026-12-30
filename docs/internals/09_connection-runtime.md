@@ -49,3 +49,7 @@ active connections stay manageable without extending the credential's lifetime.
   cache.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.
+- A lost send reply is not a rejection. Persist the message and command IDs before dispatch and
+  match acknowledgements within the original environment and thread. A thread shell can exist
+  before its first message commits, and a bounded projection can omit a committed message.
+  Neither is sufficient evidence to issue a fresh send.
