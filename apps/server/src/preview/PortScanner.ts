@@ -1274,10 +1274,24 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   });
 }).pipe(Effect.withSpan("PortDiscovery.make"));
 
-export const layer = Layer.effect(PortDiscovery, make);
+export const layer = Layer.succeed(
+  PortDiscovery,
+  PortDiscovery.of({
+    scan: Effect.fn("PortDiscovery.disabledScan")(() => Effect.succeed([])),
+    subscribe: Effect.fn("PortDiscovery.disabledSubscribe")(() => Effect.void),
+    retain: Effect.void,
+    registerTerminalProcesses: Effect.fn("PortDiscovery.disabledRegister")(() => Effect.void),
+    unregisterTerminal: Effect.fn("PortDiscovery.disabledUnregister")(() => Effect.void),
+    trackAgent: () => () => undefined,
+    watchAgentCommandStops: Effect.fn("PortDiscovery.disabledWatch")(() => Effect.void),
+    stopServer: Effect.fn("PortDiscovery.unsupportedStop")(() =>
+      Effect.fail(new PreviewStopLocalServerError({ reason: "unsupported" })),
+    ),
+  }),
+);
 
 /** A scanner that tracks nothing, for tests that build provider runners without a host. */
 export const layerTest = Layer.mock(PortDiscovery)({
   trackAgent: () => () => undefined,
-  watchAgentCommandStops: () => Effect.void,
+  watchAgentCommandStops: Effect.fn("PortDiscovery.disabledWatch")(() => Effect.void),
 });

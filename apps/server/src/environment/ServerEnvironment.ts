@@ -22,7 +22,6 @@ import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import { isSpeechPlatformSupported } from "../speech/platform.ts";
 import { resolveServerEnvironmentLabel } from "./ServerEnvironmentLabel.ts";
 import { detectServerEnvironmentMachineKind } from "./ServerEnvironmentMachine.ts";
 
@@ -190,7 +189,6 @@ export const make = Effect.gen(function* () {
   const identity = yield* ServerEnvironmentIdentity;
   const hostPlatform = yield* HostProcess.Platform;
   const hostArchitecture = yield* HostProcess.Architecture;
-  const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const environmentId = yield* identity.getEnvironmentId;
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
   const label = yield* resolveServerEnvironmentLabel({ cwdBaseName });
@@ -226,22 +224,22 @@ export const make = Effect.gen(function* () {
       accessTokenRenewal: true,
       questionAttachments: true,
       fileAttachments: { maxUploadBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES },
-      pullRequests: true,
-      pullRequestChecks: true,
-      issues: true,
-      linkedThreadRefreshes: true,
-      issueLinkedThreads: true,
-      issueTrackerAccounts: true,
+      pullRequests: false,
+      pullRequestChecks: false,
+      issues: false,
+      linkedThreadRefreshes: false,
+      issueLinkedThreads: false,
+      issueTrackerAccounts: false,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,
       requiredWorktreeBootstrap: true,
       threadSettlement: true,
-      threadAutoSettlement: true,
+      threadAutoSettlement: false,
       storageCleanup: true,
       storageCleanupRun: true,
       databaseStorage: true,
-      otlpEndpointCheck: true,
+      otlpEndpointCheck: false,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
@@ -267,26 +265,26 @@ export const make = Effect.gen(function* () {
       threadTitleRegeneration: true,
       commandOutputStreaming: true,
       threadVisitedTracking: true,
-      threadPullRequests: true,
-      threadPullRequestWatch: true,
-      pullRequestStackActions: true,
-      threadPullRequestLinking: true,
+      threadPullRequests: false,
+      threadPullRequestWatch: false,
+      pullRequestStackActions: false,
+      threadPullRequestLinking: false,
       serverResolvedCommandContext: true,
       threadStop: true,
-      ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
-      previewTunnelSetting: true,
+      localServerStop: false,
+      previewTunnelSetting: false,
       environmentIcon: true,
       projectCloneTracking: true,
       projectOrganization: true,
       ignoredFileListing: true,
       ignoredFileSearch: true,
-      triage: true,
-      oneTimeSchedules: true,
+      triage: false,
+      oneTimeSchedules: false,
       freshContext: true,
-      scheduledTaskThreadModes: true,
+      scheduledTaskThreadModes: false,
       npmReleaseLookup: true,
-      voiceTranscription: isSpeechPlatformSupported(hostPlatform, hostArchitecture, hostLibc),
-      cloudVoiceTranscription: true,
+      voiceTranscription: false,
+      cloudVoiceTranscription: false,
       ...(serverSelfUpdate === null ? {} : { serverSelfUpdate }),
       ...(serverInstallation === null ? {} : { serverInstallation }),
       ...(serverSelfUpdate === "boot-service" || desktopAppUpdate
@@ -294,19 +292,19 @@ export const make = Effect.gen(function* () {
         : {}),
       ...(serverSelfUpdate === "boot-service" ? { serverUpdateStaging: true } : {}),
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
-      serverBrowser: true,
+      serverBrowser: false,
       peerLinks: true,
-      mcpModeLimitHeader: true,
+      mcpModeLimitHeader: false,
       linkFence: true,
       linkThreadStream: true,
       linkClientPairing: true,
       linkPairingForLink: true,
-      mcpApprovalCodes: true,
+      mcpApprovalCodes: false,
       peerLinkPairingCodes: true,
-      mcpHostedApproval: true,
+      mcpHostedApproval: false,
       shellThreadFamilies: true,
       shellOlderSettled: true,
-      agentFeedback: true,
+      agentFeedback: false,
     },
   };
 

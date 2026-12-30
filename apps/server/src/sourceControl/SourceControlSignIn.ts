@@ -32,6 +32,31 @@ export class SourceControlSignIn extends Context.Service<
   }
 >()("t3/sourceControl/SourceControlSignIn") {}
 
+const unavailable = Effect.fn("SourceControlSignIn.unsupported")(
+  (input: SourceControlSignInInput) =>
+    Effect.fail(
+      new SourceControlSignInError({
+        provider: input.provider,
+        host: input.host,
+        reason: "unsupported",
+        detail: "Source control sign-in is not supported by this server.",
+      }),
+    ),
+);
+export const layerUnavailable = Layer.succeed(
+  SourceControlSignIn,
+  SourceControlSignIn.of({
+    start: unavailable,
+    wait: unavailable,
+    cancel: unavailable,
+    access: Effect.fn("SourceControlSignIn.unavailableAccess")(() =>
+      Effect.succeed({ status: "signed-out" as const }),
+    ),
+    starred: Effect.fn("SourceControlSignIn.unavailableStarred")(() => Effect.succeed(false)),
+    star: Effect.fn("SourceControlSignIn.unavailableStar")(() => Effect.succeed(false)),
+  }),
+);
+
 const make = Effect.gen(function* () {
   const drivers = yield* SourceControlBuiltInDrivers.SourceControlDrivers;
 

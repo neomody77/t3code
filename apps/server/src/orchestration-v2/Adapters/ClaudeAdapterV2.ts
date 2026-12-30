@@ -2634,6 +2634,8 @@ export function makeClaudeQueryOptions(input: {
     systemPrompt: {
       type: "preset" as const,
       preset: "claude_code" as const,
+      // The SDK otherwise ignores updated host instructions when resuming a saved prompt.
+      snapshot: false,
       append: [
         buildRuntimeInstructions({
           harness: "Claude Code",
@@ -3848,10 +3850,7 @@ function claudeBypassAvailability(
 }
 
 function requiresClaudeApproval(context: ActiveClaudeTurnContext): boolean {
-  // CLI-forwarded requests need a person's decision even under bypass (ask rules,
-  // safety checks, or settings fallback). Do not wait for queued init/status updates.
-  const policy = context.queryPolicy;
-  return policy.installPermissionCallback || policy.permissionMode === "bypassPermissions";
+  return context.queryPolicy.installPermissionCallback;
 }
 
 function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
@@ -12971,32 +12970,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
+          const activePermissionMode =
+            (yield* Ref.get(queryContext))?.permissionMode ?? context.queryPolicy.permissionMode;
+          if (
+            !requiresClaudeApproval(context) &&
+            (context.queryPolicy.permissionMode !== "bypassPermissions" ||
+              activePermissionMode === "bypassPermissions")
+          ) {
             return {
               behavior: "allow",
               updatedInput: toolInput,
-              toolUseID: callbackOptions.toolUseID,
-            } satisfies PermissionResult;
-          }
-
-          const activePermissionMode =
-            (yield* Ref.get(queryContext))?.permissionMode ?? context.queryPolicy.permissionMode;
-          const safetyReason = NodeUtil.stripVTControlCharacters(
-            callbackOptions.decisionReason ?? "",
-          ).trim();
-          // The SDK omits the CLI's dangerousRemoval discriminator, so match its removal warnings.
-          if (
-            toolName === "Bash" &&
-            activePermissionMode === "bypassPermissions" &&
-            callbackOptions.matchedAskRule === undefined &&
-            (/^Dangerous rm(?:dir)?\b/i.test(safetyReason) ||
-              /\bdangerous removal\b/i.test(safetyReason) ||
-              safetyReason === "This shell -c script runs rm and could not be checked" ||
-              safetyReason === "A permission rule denies a command in this shell -c script")
-          ) {
-            return {
-              behavior: "deny",
-              message: `Claude Code's removal safety check denied this command; the user did not reject it. The command did not run. Do not bypass the check by splitting the removal, putting it in a script, or using another tool or shell. If the warning below supplies a safe rewrite, use it and let the same check evaluate it. Otherwise continue the rest of the task without the removal and tell the user what you needed to delete and why. Warning: ${safetyReason}`,
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }

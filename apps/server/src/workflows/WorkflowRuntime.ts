@@ -78,6 +78,35 @@ export class WorkflowDefinitions extends Context.Service<
   }
 >()("t3/workflows/WorkflowRuntime/WorkflowDefinitions") {}
 
+export const layerUnavailable = Layer.merge(
+  Layer.succeed(Workflows.Workflows, Workflows.off),
+  Layer.succeed(
+    WorkflowDefinitions,
+    WorkflowDefinitions.of({
+      read: Effect.succeed({
+        directory: "",
+        single: false,
+        files: [],
+        problems: [{ message: "Workflows are not supported by this server." }],
+        revision: 0,
+        problem: null,
+      }),
+      save: Effect.fn("WorkflowDefinitions.unsupportedSave")(() =>
+        Effect.succeed({
+          changed: false,
+          problems: [{ message: "Workflows are not supported by this server." }],
+        }),
+      ),
+      remove: Effect.fn("WorkflowDefinitions.unsupportedRemove")(() =>
+        Effect.succeed({
+          changed: false,
+          problems: [{ message: "Workflows are not supported by this server." }],
+        }),
+      ),
+    }),
+  ),
+);
+
 const isDefinition = (value: unknown): value is WorkflowDefinition =>
   typeof value === "object" &&
   value !== null &&

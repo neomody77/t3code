@@ -938,6 +938,8 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = media.fileName;
       break;
     }
+    case "thread-export":
+      return yield* new AssetWorkspaceAssetNotFoundError({ resource: input.resource });
   }
 
   if (claims.kind === "project-favicon" || claims.kind === "project-favicon-external") {

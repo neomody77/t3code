@@ -76,6 +76,12 @@ const logWebSocketEventsFlag = Flag.Boolean("log-websocket-events").pipe(
   Flag.withAlias("log-ws-events"),
   Flag.optional,
 );
+const tailcatFlag = Flag.Boolean("tailcat").pipe(
+  Flag.withDescription(
+    "Enable built-in Tailcat remote access and print a one-time App pairing link.",
+  ),
+  Flag.optional,
+);
 const tailscaleServeFlag = Flag.Boolean("tailscale-serve").pipe(
   Flag.withDescription(
     "Configure Tailscale Serve to expose this backend over HTTPS on the Tailnet.",
@@ -183,6 +189,10 @@ const EnvServerConfig = Config.all({
     Config.option,
     Config.map(Option.getOrUndefined),
   ),
+  tailcatEnabled: Config.Boolean("T3CODE_TAILCAT").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
   tailscaleServeEnabled: Config.Boolean("T3CODE_TAILSCALE_SERVE").pipe(
     Config.option,
     Config.map(Option.getOrUndefined),
@@ -225,6 +235,7 @@ export interface CliServerFlags {
   readonly bootstrapFd: Option.Option<number>;
   readonly autoBootstrapProjectFromCwd: Option.Option<boolean>;
   readonly logWebSocketEvents: Option.Option<boolean>;
+  readonly tailcatEnabled?: Option.Option<boolean>;
   readonly tailscaleServeEnabled: Option.Option<boolean>;
   readonly tailscaleServePort: Option.Option<number>;
   readonly lan: Option.Option<boolean>;
@@ -260,6 +271,7 @@ export const sharedServerCommandFlags = {
   bootstrapFd: bootstrapFdFlag,
   autoBootstrapProjectFromCwd: autoBootstrapProjectFromCwdFlag,
   logWebSocketEvents: logWebSocketEventsFlag,
+  tailcatEnabled: tailcatFlag,
   tailscaleServeEnabled: tailscaleServeFlag,
   tailscaleServePort: tailscaleServePortFlag,
   lan: lanFlag,
@@ -309,6 +321,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     bootstrapFd: flags.bootstrapFd ?? Option.none(),
     autoBootstrapProjectFromCwd: flags.autoBootstrapProjectFromCwd ?? Option.none(),
     logWebSocketEvents: flags.logWebSocketEvents ?? Option.none(),
+    tailcatEnabled: flags.tailcatEnabled ?? Option.none(),
     tailscaleServeEnabled: flags.tailscaleServeEnabled ?? Option.none(),
     tailscaleServePort: flags.tailscaleServePort ?? Option.none(),
     lan: flags.lan ?? Option.none(),
@@ -416,6 +429,13 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
       Option.fromUndefinedOr(env.logWebSocketEvents),
     ),
     () => Boolean(devUrl),
+  );
+  const tailcatEnabled = Option.getOrElse(
+    resolveOptionPrecedence(
+      normalizedFlags.tailcatEnabled,
+      Option.fromUndefinedOr(env.tailcatEnabled),
+    ),
+    () => false,
   );
   const tailscaleServeEnabled = Option.getOrElse(
     resolveOptionPrecedence(
@@ -555,6 +575,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     resourceMonitorPath,
     autoBootstrapProjectFromCwd,
     logWebSocketEvents,
+    tailcatEnabled,
     tailscaleServeEnabled,
     tailscaleServePort,
   };

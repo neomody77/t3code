@@ -3743,4 +3743,4 @@ export const layerWithOptions = (
     }),
   );
 
-export const layer = layerWithOptions();
+export const layer = layerWithOptions({ configureMcp: false });

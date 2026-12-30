@@ -203,6 +203,33 @@ export class IssueService extends Context.Service<
   }
 >()("t3/issue/IssueService") {}
 
+const unavailable = Effect.fn("IssueService.unsupported")(() =>
+  Effect.fail(
+    new IssueOperationError({
+      operation: "unsupported",
+      detail: "Issue integration is not supported by this server.",
+    }),
+  ),
+);
+export const layerUnavailable = Layer.succeed(
+  IssueService,
+  IssueService.of({
+    list: unavailable,
+    detail: unavailable,
+    linkMetadata: unavailable,
+    comments: unavailable,
+    templates: unavailable,
+    candidates: unavailable,
+    create: unavailable,
+    comment: unavailable,
+    update: unavailable,
+    setState: unavailable,
+    react: unavailable,
+    projectScope: unavailable,
+    resolveUrl: unavailable,
+  }),
+);
+
 const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const projects = yield* ProjectService.ProjectService;

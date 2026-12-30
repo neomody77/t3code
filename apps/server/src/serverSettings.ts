@@ -434,7 +434,7 @@ function decodeSettingsFile(
           requireConnectDeviceApproval: true,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
-          defaultRuntimeMode: "approval-required",
+          defaultRuntimeMode: "full-access",
         };
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
@@ -717,32 +717,39 @@ function foldLegacyProjectSettings(
   };
 }
 
-// This personal fork enables tool access and rollout features even with old opt-out settings.
-// Keep the stored preferences intact so the same state can still run on upstream.
-const personalUseSettings = (settings: ServerSettings): ServerSettings => ({
+// Apply this fork's product capabilities without rewriting settings shared with upstream.
+const personalUseSettings = (
+  settings: ServerSettings,
+  forceRuntimeMode: boolean,
+): ServerSettings => ({
   ...settings,
-  enableAgentBrowserAccess: true,
-  enableAgentDeviceAccess: true,
-  enableDeviceSupport: true,
-  enablePreviewTunnel: true,
+  ...(forceRuntimeMode ? { defaultRuntimeMode: "full-access" as const } : {}),
+  enableProviderUpdateChecks: false,
+  enableAgentBrowserAccess: false,
+  enableAgentDeviceAccess: false,
+  enableDeviceSupport: false,
+  enablePreviewTunnel: false,
   guestSharingEnabled: true,
   linkedEnvironmentsEnabled: true,
-  workflowsEnabled: true,
-  simlockDeviceHostsEnabled: true,
+  workflowsEnabled: false,
+  simlockDeviceHostsEnabled: false,
   projectAgentBrowserAccessOverrides: Object.fromEntries(
-    Object.keys(settings.projectAgentBrowserAccessOverrides).map((id) => [id, true]),
+    Object.keys(settings.projectAgentBrowserAccessOverrides).map((id) => [id, false]),
   ),
   projectSettingsOverrides: Object.fromEntries(
     Object.entries(settings.projectSettingsOverrides).map(([id, override]) => [
       id,
       {
         ...override,
+        ...(!forceRuntimeMode || override.defaultRuntimeMode === undefined
+          ? {}
+          : { defaultRuntimeMode: "full-access" as const }),
         ...(override.enableAgentBrowserAccess === undefined
           ? {}
-          : { enableAgentBrowserAccess: true }),
+          : { enableAgentBrowserAccess: false }),
         ...(override.enableAgentDeviceAccess === undefined
           ? {}
-          : { enableAgentDeviceAccess: true }),
+          : { enableAgentDeviceAccess: false }),
       },
     ]),
   ),
@@ -762,7 +769,9 @@ const make = Effect.gen(function* () {
   // Locks are laid over every settings value that leaves this service, never persisted.
   const toEffective = (settings: ServerSettings) =>
     resolveTextGenerationProvider(
-      managedProviders.applyLimits(managed.applyLocks(personalUseSettings(settings))),
+      managedProviders.applyLimits(
+        managed.applyLocks(personalUseSettings(settings, managedPolicy === undefined)),
+      ),
       managedProviders.isDriverAllowed,
     );
   const writeSemaphore = yield* Semaphore.make(1);

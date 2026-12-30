@@ -106,6 +106,39 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
     devAllowedOrigins: [],
   } as const;
 
+  it.effect("enables Tailcat by opt-in and lets the CLI disable an environment default", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      for (const [environment, flag, expected] of [
+        [undefined, undefined, false],
+        ["true", undefined, true],
+        ["true", false, false],
+        [undefined, true, true],
+      ] as const) {
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-tailcat-config-" });
+        const config = yield* resolveServerConfig(
+          {
+            ...minimalDesktopFlags(baseDir),
+            tailcatEnabled: Option.fromUndefinedOr(flag),
+          },
+          Option.none(),
+        ).pipe(
+          Effect.provide(
+            Layer.merge(
+              NetService.layer,
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: environment === undefined ? {} : { T3CODE_TAILCAT: environment },
+                }),
+              ),
+            ),
+          ),
+        );
+        expect(config.tailcatEnabled).toBe(expected);
+      }
+    }),
+  );
+
   it.effect("accepts only HTTPS origins for the self-hosted guest endpoint", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -506,6 +539,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved).toEqual({
         logLevel: "Info",
         ...defaultObservabilityConfig,
+        tailcatEnabled: false,
         mode: "web",
         port: 8788,
         cwd: process.cwd(),
@@ -585,6 +619,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved).toEqual({
         logLevel: "Debug",
         ...defaultObservabilityConfig,
+        tailcatEnabled: false,
         mode: "web",
         port: 8788,
         cwd: process.cwd(),
@@ -822,6 +857,7 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       expect(resolved).toEqual({
         logLevel: "Info",
         ...defaultObservabilityConfig,
+        tailcatEnabled: false,
         mode: "web",
         port: 3773,
         cwd: process.cwd(),

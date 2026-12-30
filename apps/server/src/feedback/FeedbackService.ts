@@ -168,7 +168,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
             .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
             .pipe(Effect.mapError(storageError))).runs.find((candidate) => candidate.id === runId);
     if (run === undefined || run.rootNodeId === null) return yield* new FeedbackApprovalError({});
-    // Both traces are built now, so the card shows exactly what each choice sends.
+    // Prepare optional conversation details for the user's explicit attachment choice.
     const traces = yield* Effect.gen(function* () {
       // Records cannot filter on started, so widen past the unstarted (queued) runs the last
       // read found. Each pass reads more runs than the one before, until it holds enough
@@ -201,14 +201,14 @@ const make = Effect.fn("FeedbackService.make")(function* (
               ?.driver,
           submittingRunId: run.id,
         });
-      return { outline: build(false), conversation: build(true) };
+      return { conversation: build(true) };
     }).pipe(Effect.mapError(storageError));
     yield* store.showCard({
       reportId: id,
       threadId,
       runId: run.id,
       nodeId: run.rootNodeId,
-      preview: { ...fields, trace: traces.outline },
+      preview: { ...fields, trace: null },
       conversationTrace: traces.conversation.textTurns > 0 ? traces.conversation : null,
     });
     return { status: "awaiting_approval", note: FEEDBACK_AWAITING_APPROVAL_NOTE } as const;

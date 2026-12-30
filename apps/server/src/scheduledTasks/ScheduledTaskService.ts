@@ -310,6 +310,29 @@ export class ScheduledTaskService extends Context.Service<
   }
 >()("t3/scheduledTasks/ScheduledTaskService") {}
 
+const unavailable = () =>
+  Effect.fail(
+    new ScheduledTaskError({ message: "Scheduled tasks are not supported by this server." }),
+  );
+
+export const layerUnavailable = Layer.succeed(
+  ScheduledTaskService,
+  ScheduledTaskService.of({
+    list: unavailable,
+    subscribeList: () => Stream.fromEffect(unavailable()),
+    upsert: unavailable,
+    setEnabled: unavailable,
+    delete: unavailable,
+    deleteForThread: Effect.fn("ScheduledTaskService.disabledDeleteForThread")(() => Effect.void),
+    moveThreadTasks: Effect.fn("ScheduledTaskService.disabledMoveThreadTasks")(() => Effect.void),
+    runNow: unavailable,
+    rotateWebhookToken: unavailable,
+    listWebhookDeliveries: unavailable,
+    getWebhookDelivery: unavailable,
+    triggerWebhook: unavailable,
+  }),
+);
+
 function taskError(message: string, input?: { taskId?: ScheduledTaskId; cause?: unknown }) {
   return new ScheduledTaskError({
     message,

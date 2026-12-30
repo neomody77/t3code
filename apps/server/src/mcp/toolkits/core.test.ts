@@ -124,18 +124,22 @@ it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     expect(server.tools.some(({ tool }) => tool.name === "t3_thread_organize")).toBe(true);
-    const result = yield* server
-      .callTool({ name: "t3_thread_organize", arguments: { action: "pin" } })
-      .pipe(
+    for (const args of [
+      { action: "pin" },
+      { action: "tag", tag: "Release" },
+      { action: "untag", tag: "Release" },
+    ]) {
+      const result = yield* server.callTool({ name: "t3_thread_organize", arguments: args }).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...scope,
           capabilities: new Set<never>(),
         }),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
-    expect(declaredFailure(result)).toMatchObject({ code: "capability_denied" });
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent).toBeUndefined();
+      expect(declaredFailure(result)).toMatchObject({ code: "capability_denied" });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toBeUndefined();
+    }
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
@@ -677,6 +681,75 @@ it.effect("rejects an unknown organize target instead of archiving the calling t
   );
 });
 
+it.effect("organizes tags with validated single-tag commands and requires a tag", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const organize = (args: Record<string, unknown>) =>
+      server
+        .callTool({ name: "t3_thread_organize", arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+
+    for (const action of ["tag", "untag"] as const) {
+      const missing = yield* organize({ action });
+      expect(declaredFailure(missing)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("`tag`"),
+      });
+      for (const tag of ["", "   ", "x".repeat(65), "two\nlines", "control\u0000tag"]) {
+        const invalid = yield* organize({ action, tag }).pipe(Effect.result);
+        expect(invalid._tag).toBe("Failure");
+      }
+    }
+    expect(dispatched).toEqual([]);
+
+    for (const action of ["tag", "untag"] as const) {
+      const result = yield* organize({ action, tag: "  Release  " });
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({ sequence: 1 });
+      expect(dispatched.at(-1)).toEqual({
+        commandId: expect.any(String),
+        threadId,
+        type: "thread.tag.set",
+        tag: "Release",
+        tagged: action === "tag",
+      });
+    }
+    expect(dispatched[0]?.commandId).not.toBe(dispatched[1]?.commandId);
+
+    const targeted = yield* organize({ action: "tag", tag: "triage", threadId: "tag-target" });
+    expect(targeted.isError).toBe(false);
+    expect(dispatched.at(-1)).toMatchObject({
+      threadId: "tag-target",
+      tag: "triage",
+      tagged: true,
+    });
+  }).pipe(
+    Effect.provide(
+      layerThreadToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+            getProjectThreadRecords: ({ threadId: id }) =>
+              Effect.succeed(
+                McpToolAccessTestkit.idleThreadProjection(McpToolAccessTestkit.liveThreadShell(id)),
+              ),
+            dispatch: (command) => {
+              dispatched.push(command);
+              return Effect.succeed({ sequence: 1, storedEvents: [] });
+            },
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("keeps unexpected handler defects private through the production registration", () =>
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
@@ -783,25 +856,31 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
           Effect.provideService(McpSchema.McpServerClient, client),
         );
 
-    const untargeted = yield* call("t3_thread_organize", { action: "pin" }, clientScope("auto"));
-    expect(declaredFailure(untargeted)).toMatchObject({ code: "target_required" });
+    for (const args of [
+      { action: "pin" },
+      { action: "tag", tag: "Release" },
+      { action: "untag", tag: "Release" },
+    ]) {
+      const untargeted = yield* call("t3_thread_organize", args, clientScope("auto"));
+      expect(declaredFailure(untargeted)).toMatchObject({ code: "target_required" });
 
-    const pinned = yield* call(
-      "t3_thread_organize",
-      { action: "pin", threadId: "other-project-thread" },
-      clientScope("auto"),
-    );
-    expect(pinned.isError).toBe(false);
-    expect(pinned.structuredContent).toMatchObject({ sequence: 7 });
+      const organized = yield* call(
+        "t3_thread_organize",
+        { ...args, threadId: "other-project-thread" },
+        clientScope("auto"),
+      );
+      expect(organized.isError).toBe(false);
+      expect(organized.structuredContent).toMatchObject({ sequence: 7 });
 
-    const aboveCeiling = yield* call(
-      "t3_thread_organize",
-      { action: "pin", threadId: "other-project-thread" },
-      clientScope("approval-required"),
-    );
-    expect(declaredFailure(aboveCeiling)).toMatchObject({
-      code: "runtime_mode_escalation_denied",
-    });
+      const aboveCeiling = yield* call(
+        "t3_thread_organize",
+        { ...args, threadId: "other-project-thread" },
+        clientScope("approval-required"),
+      );
+      expect(declaredFailure(aboveCeiling)).toMatchObject({
+        code: "runtime_mode_escalation_denied",
+      });
+    }
 
     const forked = yield* call(
       "t3_thread_transfer",
@@ -982,12 +1061,18 @@ it.effect("a read-only client reads threads and is refused every write before it
     expect(configuration.isError).toBe(false);
     expect(configuration.structuredContent).toMatchObject({ runtimeMode: "auto" });
 
-    const pinned = yield* call("t3_thread_organize", {
-      action: "pin",
-      threadId: "other-project-thread",
-    });
-    expect(declaredFailure(pinned)).toMatchObject({ code: "capability_denied" });
-    expect(dispatched).toEqual([]);
+    for (const args of [
+      { action: "pin" },
+      { action: "tag", tag: "Release" },
+      { action: "untag", tag: "Release" },
+    ]) {
+      const organized = yield* call("t3_thread_organize", {
+        ...args,
+        threadId: "other-project-thread",
+      });
+      expect(declaredFailure(organized)).toMatchObject({ code: "capability_denied" });
+      expect(dispatched).toEqual([]);
+    }
 
     const configure = yield* call("t3_thread_configure", {
       threadId: "other-project-thread",

@@ -306,6 +306,27 @@ export class ServerBrowser extends Context.Service<
   }
 >()("t3/preview/ServerBrowser") {}
 
+export const layerUnavailable = Layer.succeed(
+  ServerBrowser,
+  ServerBrowser.of({
+    attachViewer: Effect.fn("ServerBrowser.unsupportedViewer")(() =>
+      Effect.fail(
+        new ServerBrowserLaunchError({
+          cause: "Preview automation is not supported by this server.",
+        }),
+      ),
+    ),
+    answerFileChooser: Effect.fn("ServerBrowser.unavailableFileChooser")(() =>
+      Effect.succeed(false),
+    ),
+    openDownload: Effect.fn("ServerBrowser.unavailableDownload")(() => Effect.succeedNone),
+    clearProfile: Effect.fn("ServerBrowser.unavailableClearProfile")(() => Effect.void),
+    profileReporter: Effect.succeed(
+      Effect.fn("ServerBrowser.unavailableProfileReporter")(() => Effect.void),
+    ),
+  }),
+);
+
 interface ViewerState {
   readonly id: string;
   readonly canOperate: boolean;

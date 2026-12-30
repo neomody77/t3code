@@ -13908,6 +13908,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           threadId,
           messageId: MessageId.make(`manual-resume:${suffix}:${reason}`),
           manualContinuationOfRunId: source.id,
+          resumeQueueOnCompletion: true,
           text: "Continue where you left off.",
           attachments: [],
           dispatchMode: { type: "start_immediately" as const },
@@ -13920,6 +13921,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(after.runs[1]?.status, "queued");
         assert.equal(after.runs[2]?.status, "starting");
         assert.equal(after.runs[2]?.manualContinuationOfRunId, source.id);
+        assert.equal(after.runs[1]?.queueHeld, true);
+        assert.deepEqual(after.runs[2]?.resumeQueuedRunIds, [queued.id]);
         const resumeMessage = after.messages.find(
           (message) => message.id === resume("first").messageId,
         );
@@ -13939,6 +13942,41 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* orchestrator.dispatch(scheduledResume);
         }
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
+        const completedAt = yield* DateTime.now;
+        const status = reason === "interrupted" ? "completed" : "failed";
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`manual-resume:outcome:${reason}`),
+              type: "run.updated",
+              threadId,
+              occurredAt: completedAt,
+              payload: { ...after.runs[2]!, status, completedAt },
+            },
+          ],
+        });
+        yield* TestClock.adjust("1 millis");
+        const remaining = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === queued.id,
+        )!;
+        assert.equal(remaining.queueHeld === true, status !== "completed");
+        if (status === "failed") {
+          const late = {
+            type: "queue.resume" as const,
+            threadId,
+            commandId: CommandId.make(`manual-resume:late:${reason}`),
+          };
+          assert.equal((yield* orchestrator.dispatch(late).pipe(Effect.exit))._tag, "Failure");
+          yield* orchestrator.dispatch({
+            ...late,
+            commandId: CommandId.make(`manual-resume:explicit:${reason}`),
+            queueOnly: true,
+          });
+          const released = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.id === queued.id,
+          )!;
+          assert.equal(released.status, "starting");
+        }
       }),
   );
 

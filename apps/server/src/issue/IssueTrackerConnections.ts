@@ -49,6 +49,24 @@ export class IssueTrackerConnections extends Context.Service<
   }
 >()("t3/issue/IssueTrackerConnections") {}
 
+const unavailable = Effect.fn("IssueTrackerConnections.unsupported")(() =>
+  Effect.fail(
+    new IssueTrackerConnectionError({
+      tracker: IssueTrackerKind.make("none"),
+      reason: "unknown-tracker",
+      detail: "Issue tracker integration is not supported by this server.",
+    }),
+  ),
+);
+export const layerUnavailable = Layer.succeed(
+  IssueTrackerConnections,
+  IssueTrackerConnections.of({
+    list: unavailable(),
+    connect: unavailable,
+    bindProject: unavailable,
+  }),
+);
+
 const make = Effect.gen(function* () {
   const registry = yield* IssueTrackerRegistry.IssueTrackerRegistry;
   const secrets = yield* ServerSecretStore.ServerSecretStore;

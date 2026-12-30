@@ -573,7 +573,7 @@ it.effect(
     }),
 );
 
-it.effect("a card holds the outline and the conversation, and sends the one the user picks", () =>
+it.effect("a card attaches no trace by default and includes conversation only when selected", () =>
   Effect.gen(function* () {
     const { events, items, runId, cards, shown, layer } = yield* harness;
     yield* Effect.gen(function* () {
@@ -584,36 +584,12 @@ it.effect("a card holds the outline and the conversation, and sends the one the 
       yield* Ref.set(runId, RunId.make("run:6"));
       const fiveTurns = { ...requested, turns: 5 };
       const card = yield* show(cards, fiveTurns);
-      const outline = card.preview.trace!;
-      expect(outline).toMatchObject({ turns: 5, textTurns: 0, truncated: true });
-      expect(outline.entries).toHaveLength(80);
-      expect(JSON.stringify(outline)).not.toMatch(/Ask|Done|acme|linear|zzz/u);
-      // Old tool calls give way first, so every turn keeps its user message.
-      expect(outline.entries.filter((entry) => entry.type === "user").map((e) => e.turn)).toEqual([
-        1, 2, 3, 4, 5,
-      ]);
-      expect(outline.entries.filter((entry) => entry.turn === 5 && entry.type === "tool")).toEqual([
-        { turn: 5, type: "tool", tool: "t3_thread_read", outcome: "error", durationMs: 1_500 },
-        { turn: 5, type: "tool", tool: "mcp", outcome: "ok" },
-        { turn: 5, type: "tool", tool: "Read", outcome: "ok" },
-        { turn: 5, type: "tool", tool: "shell", outcome: "error" },
-        { turn: 5, type: "tool", tool: "t3_thread_read", outcome: "unfinished" },
-        { turn: 5, type: "tool", tool: "t3_feedback", outcome: "error" },
-      ]);
-      expect(outline.entries.filter((entry) => entry.tool === "t3_feedback")).toEqual([
-        { turn: 4, type: "tool", tool: "t3_feedback", outcome: "unfinished" },
-        { turn: 5, type: "tool", tool: "t3_feedback", outcome: "error" },
-      ]);
+      expect(card.preview.trace).toBeNull();
 
-      // The conversation is the same outline with the scrubbed text of its turns, newest kept
-      // first under 16 KB.
       const conversation = card.conversationTrace!;
       expect(Buffer.byteLength(JSON.stringify(conversation))).toBeLessThanOrEqual(16_000);
       expect(conversation.truncated).toBe(true);
-      expect(
-        conversation.entries.map(({ text: _text, ...entry }) => entry),
-        "the same entries",
-      ).toEqual(outline.entries);
+      expect(conversation).toMatchObject({ turns: 5, truncated: true });
       const texts = conversation.entries.flatMap((entry) =>
         entry.text === undefined ? [] : [[entry.turn, entry.text] as const],
       );
@@ -632,7 +608,7 @@ it.effect("a card holds the outline and the conversation, and sends the one the 
       expect(texts.every(([, text]) => Array.from(text).length <= 1_000)).toBe(true);
       expect(conversation.textTurns).toBe(new Set(texts.map(([turn]) => turn)).size);
 
-      // Off: the outline alone is stored and sent, and the card keeps only that.
+      // Without selecting the conversation, no diagnostic trace is attached.
       yield* answer(card, "send");
       const withoutText = yield* Queue.take(cards);
       expect(withoutText.preview).toEqual(card.preview);
@@ -648,9 +624,9 @@ it.effect("a card holds the outline and the conversation, and sends the one the 
       ]);
       const sent = (yield* Ref.get(events)).slice(1).map(([, properties]) => properties);
       const stored = (yield* listFeedbackReports).slice(0, 2).toReversed();
-      expect(stored.map((report) => report.trace)).toEqual([outline, conversation]);
+      expect(stored.map((report) => report.trace)).toEqual([null, conversation]);
       expect(sent.map((properties) => (properties as { trace: unknown }).trace)).toEqual([
-        outline,
+        null,
         conversation,
       ]);
 
@@ -658,7 +634,7 @@ it.effect("a card holds the outline and the conversation, and sends the one the 
       yield* Ref.update(items, (all) => all.filter((item) => item.type !== "command_execution"));
       yield* Ref.set(runId, RunId.make("run:2"));
       const short = yield* show(cards, requested);
-      expect(short.preview.trace?.truncated).toBe(false);
+      expect(short.preview.trace).toBeNull();
       expect(short.conversationTrace?.truncated).toBe(true);
       // Redaction lengthens 990 characters of addresses past the cap: that cut marks it too.
       yield* Ref.update(items, (all) => [
@@ -670,7 +646,7 @@ it.effect("a card holds the outline and the conversation, and sends the one the 
         item(6, { type: "user_message", text: "ops@a.io ".repeat(110) }),
       ]);
       const lengthened = yield* show(cards, requested);
-      expect(lengthened.preview.trace?.truncated).toBe(false);
+      expect(lengthened.preview.trace).toBeNull();
       expect(lengthened.conversationTrace?.truncated).toBe(true);
       // Turns with no message text give the card no conversation to include.
       yield* Ref.update(items, (all) => all.filter((item) => item.type === "dynamic_tool"));
@@ -692,7 +668,7 @@ it.effect("a card holds the outline and the conversation, and sends the one the 
         yield* Ref.set(runId, RunId.make(row.run));
         const shownCard = yield* show(cards, row.report);
         const conversation = shownCard.conversationTrace!;
-        expect(shownCard.preview.trace!.turns).toBe(row.turns);
+        expect(shownCard.preview.trace).toBeNull();
         expect(conversation).toMatchObject({ turns: row.turns, textTurns: row.text.length });
         expect([
           ...new Set(conversation.entries.flatMap((e) => (e.text === undefined ? [] : [e.turn]))),

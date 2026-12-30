@@ -164,6 +164,32 @@ export class SpeechService extends Context.Service<
   }
 >()("t3/speech/SpeechService") {}
 
+const unavailable = Effect.fn("SpeechService.unsupported")(() =>
+  Effect.fail(
+    new SpeechOperationError({
+      operation: "unsupported",
+      cause: "Speech is not supported by this server.",
+    }),
+  ),
+);
+export const layerUnavailable = Layer.succeed(
+  SpeechService,
+  SpeechService.of({
+    status: unavailable(),
+    models: unavailable,
+    downloadModel: unavailable,
+    selectModel: unavailable,
+    cancelDownload: unavailable,
+    removeModel: unavailable,
+    linkModels: unavailable,
+    prepareModel: unavailable(),
+    transcribe: unavailable,
+    startStream: unavailable,
+    updateAcceleration: unavailable,
+    updateModelUnloadTimeout: unavailable,
+  }),
+);
+
 const UNLOAD_MILLISECONDS: Record<Exclude<SpeechModelUnloadTimeout, "never">, number> = {
   immediately: 0,
   min_2: 2 * 60_000,

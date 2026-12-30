@@ -327,6 +327,68 @@ export class PullRequestService extends Context.Service<
   }
 >()("t3/pullRequest/PullRequestService") {}
 
+const unsupported = () =>
+  Effect.fail(
+    new PullRequestOperationError({
+      operation: "unsupported",
+      detail: "Pull request integration is not supported by this server.",
+    }),
+  );
+
+export const layerUnavailable = Layer.succeed(
+  PullRequestService,
+  PullRequestService.of({
+    list: unsupported,
+    listStats: unsupported,
+    filterOptions: unsupported,
+    routing: unsupported,
+    routingIdentity: unsupported,
+    withRoutingCredential: unsupported,
+    summary: unsupported,
+    batchesReads: Effect.fn("PullRequestService.unavailableBatches")(() => Effect.succeed(false)),
+    stack: unsupported,
+    subscribeMerges: Effect.succeed(Stream.never),
+    subscribeStateChanges: Effect.succeed(Stream.never),
+    reportState: unsupported,
+    subscribeRefreshes: Stream.never,
+    subscribeLinkedThreadRefreshes: Stream.never,
+    notifyLinkedThreadsChanged: Effect.void,
+    refreshAfterTurn: Effect.fn("PullRequestService.disabledRefresh")(() => Effect.void),
+    withSharedProjectReads: Effect.fn("PullRequestService.withSharedProjectReads")(
+      <A, E, R>(effect: Effect.Effect<A, E, R>) => effect,
+    ),
+    detail: unsupported,
+    preview: unsupported,
+    checks: unsupported,
+    watchFingerprint: unsupported,
+    activity: unsupported,
+    changes: () => Stream.never,
+    servesProject: Effect.fn("PullRequestService.unavailableProject")(() => Effect.succeed(false)),
+    addressedProject: unsupported,
+    threadComments: unsupported,
+    diff: unsupported,
+    diffFileContents: unsupported,
+    filesViewed: unsupported,
+    setFilesViewed: unsupported,
+    changeBreakdown: unsupported,
+    runAction: unsupported,
+    checkLogs: unsupported,
+    rerunChecks: unsupported,
+    update: unsupported,
+    comment: unsupported,
+    updateComment: unsupported,
+    submitReview: unsupported,
+    replyToThread: unsupported,
+    setThreadResolution: unsupported,
+    setReaction: unsupported,
+    reviewerCandidates: unsupported,
+    requestReviewers: unsupported,
+    labelCandidates: unsupported,
+    setLabels: unsupported,
+    invalidate: Effect.fn("PullRequestService.disabledInvalidate")(() => Effect.void),
+  }),
+);
+
 const VERDICT_LABELS: Record<PullRequestReviewVerdict, string> = {
   comment: "review",
   approve: "approve",

@@ -253,6 +253,74 @@ export class DeviceService extends Context.Service<
   }
 >()("t3/device/DeviceService") {}
 
+export const layerUnavailable = Layer.effect(
+  DeviceService,
+  Effect.gen(function* () {
+    const state: DeviceServiceState = {
+      hosts: [],
+      hostStatus: "disabled",
+      hostStatusDetail: "Device control is not supported by this server.",
+      hostStatuses: {},
+      devices: [],
+      sessions: [],
+      onboardingCompleted: false,
+      agentAccessEnabled: false,
+      hubBasePath: "/api/devices",
+      revision: 0,
+    };
+    const changes = yield* PubSub.unbounded<DeviceServiceState>();
+    const unsupported = () =>
+      Effect.fail(
+        new DeviceOperationError({
+          operation: "unsupported",
+          reason: "hub_rejected",
+          cause: "Device control is not supported by this server.",
+        }),
+      );
+    return DeviceService.of({
+      state: Effect.succeed(state),
+      subscribe: PubSub.subscribe(changes),
+      inspect: Effect.succeed(state),
+      testHost: unsupported,
+      easAccount: Effect.fn("DeviceService.unsupportedEasAccount")(() =>
+        Effect.fail(
+          new DeviceEasAccountError({ reason: "Device control is not supported by this server." }),
+        ),
+      ),
+      simlockIdentity: Effect.fn("DeviceService.unsupportedSimlockIdentity")(() =>
+        Effect.fail(
+          new DeviceSimlockIdentityError({
+            reason: "Device control is not supported by this server.",
+          }),
+        ),
+      ),
+      agentTarget: unsupported,
+      agentLauncher: unsupported,
+      configure: unsupported,
+      list: unsupported(),
+      updateTool: unsupported,
+      retryHost: unsupported,
+      open: unsupported,
+      close: unsupported,
+      shutdown: unsupported,
+      detail: unsupported,
+      action: unsupported,
+      screenshot: unsupported,
+      locateDevice: Effect.fn("DeviceService.unavailableLocation")(() => Effect.succeedNone),
+      locateSession: Effect.fn("DeviceService.unavailableLocation")(() => Effect.succeedNone),
+      readiness: unsupported,
+      readinessIfSupported: Effect.fn("DeviceService.unavailableReadiness")(() =>
+        Effect.succeed(null),
+      ),
+      agentReadinessIfSupported: Effect.fn("DeviceService.unavailableReadiness")(() =>
+        Effect.succeed(null),
+      ),
+      currentReadiness: Effect.fn("DeviceService.unavailableReadiness")(() => Effect.succeed(null)),
+      sessionsForThread: Effect.fn("DeviceService.unavailableSessions")(() => Effect.succeed([])),
+    });
+  }),
+);
+
 interface ServiceState {
   readonly state: DeviceServiceState;
 }

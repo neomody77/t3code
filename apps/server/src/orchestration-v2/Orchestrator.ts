@@ -3498,7 +3498,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
   // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
-  const releaseUnattendedHolds = Effect.fn("Orchestrator.releaseUnattendedHolds")(function* (
+  const releaseCompletedRunHolds = Effect.fn("Orchestrator.releaseCompletedRunHolds")(function* (
     threadId: ThreadId,
     completedRunId: RunId,
   ) {
@@ -3513,10 +3513,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemRunIds: [completedRunId],
       },
     );
+    const latest = latestExecutedRun(projection.runs);
     // Only the newest run completing shows the thread moved past the hold; a late or
     // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
     if (
-      latestExecutedRun(projection.runs)?.id !== completedRunId ||
+      latest?.id !== completedRunId ||
+      latest.status !== "completed" ||
       projection.turnItems.length > 0 ||
       worktreeSetupPending(projection)
     )
@@ -3528,7 +3530,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .map((message) => message.id),
     );
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
+    const requested = new Set(latest.resumeQueuedRunIds);
+    const released = held.filter(
+      (run) => requested.has(run.id) || unattended.has(run.userMessageId),
+    );
     if (released.length === 0) return;
     yield* writeSystemEvents(
       released.map((run) => ({
@@ -8112,8 +8117,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
+    // Manual continuation can still fail after dispatch. Only its terminal worker
+    // may release the held IDs captured here, never a later batch.
+    const resumeQueuedRunIds =
+      command.manualContinuationOfRunId !== undefined &&
+      command.resumeQueueOnCompletion !== undefined
+        ? projection.runs.flatMap((run) =>
+            command.resumeQueueOnCompletion && run.status === "queued" && run.queueHeld === true
+              ? [run.id]
+              : [],
+          )
+        : undefined;
     const heldRunsToRelease =
-      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
+      sentByUserFromClient &&
+      command.manualContinuationOfRunId === undefined &&
+      startsOrQueuesRun &&
+      !worktreeSetupUnresolved
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
         : [];
     const releasedAt = yield* DateTime.now;
@@ -8308,7 +8327,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
         ...(command.manualContinuationOfRunId === undefined
           ? {}
-          : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
+          : { manualContinuationOfRunId: command.manualContinuationOfRunId, resumeQueuedRunIds }),
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
@@ -8731,7 +8750,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
         ...(command.manualContinuationOfRunId === undefined
           ? {}
-          : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
+          : { manualContinuationOfRunId: command.manualContinuationOfRunId, resumeQueuedRunIds }),
         ...(command.usageLimitContinuationOfRunId === undefined
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
@@ -9547,7 +9566,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
       ...(command.manualContinuationOfRunId === undefined
         ? {}
-        : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
+        : { manualContinuationOfRunId: command.manualContinuationOfRunId, resumeQueuedRunIds }),
       ...(command.usageLimitContinuationOfRunId === undefined
         ? {}
         : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
@@ -16303,6 +16322,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Thread ${command.threadId} is not active.`,
           });
         }
+        const latest = latestExecutedRun(projection.runs);
+        if (command.type === "queue.resume" && latest?.manualContinuationOfRunId !== undefined) {
+          // Legacy clients send queue.resume on ACK. Never unhold a run while
+          // its continuation is in flight, or after an ambiguous late ACK.
+          if (isActiveRun(latest) && latest.resumeQueuedRunIds === undefined) {
+            yield* emit(
+              events,
+              command,
+            )({
+              type: "run.updated",
+              threadId: command.threadId,
+              runId: latest.id,
+              providerInstanceId: latest.providerInstanceId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...latest,
+                resumeQueuedRunIds: projection.runs.flatMap((run) =>
+                  run.status === "queued" && run.queueHeld === true ? [run.id] : [],
+                ),
+              },
+            });
+            break;
+          }
+          if (
+            isActiveRun(latest) ||
+            (command.queueOnly !== true &&
+              (latest.status !== "completed" || latest.resumeQueuedRunIds !== undefined))
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Wait for continuation to finish, then resume the queue explicitly.",
+            });
+          }
+        }
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
         const selectedRun =
           selectedRunId === undefined
@@ -16952,7 +17006,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .withLock(
             threadId,
             (run.status === "completed"
-              ? releaseUnattendedHolds(threadId, run.id)
+              ? releaseCompletedRunHolds(threadId, run.id)
               : Effect.void
             ).pipe(
               Effect.andThen(

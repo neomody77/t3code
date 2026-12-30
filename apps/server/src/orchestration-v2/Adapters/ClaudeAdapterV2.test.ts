@@ -943,6 +943,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
   const options = (input: {
     readonly mcp: boolean;
     readonly deviceToolsAvailable: boolean;
+    readonly resume?: boolean;
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) =>
     ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -951,7 +952,7 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
         model: "claude-opus-5-5",
       },
       nativeThreadId: "native-thread-claude-devices",
-      resume: false,
+      resume: input.resume ?? false,
       cwd: "/workspace",
       ...(input.mcp
         ? { mcpServers: { "t3-code": { type: "http" as const, url: "http://127.0.0.1/mcp" } } }
@@ -962,6 +963,29 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
     });
   const append = (input: Parameters<typeof options>[0]) =>
     (options(input).systemPrompt as { readonly append?: string }).append ?? "";
+
+  it("refreshes host system instructions for fresh and resumed conversations", () => {
+    for (const resume of [false, true]) {
+      for (const mcp of [false, true]) {
+        for (const deviceToolsAvailable of [false, true]) {
+          const queryOptions = options({ mcp, deviceToolsAvailable, resume });
+          assert.isObject(queryOptions.systemPrompt);
+          const prompt = queryOptions.systemPrompt as {
+            readonly snapshot?: boolean;
+            readonly append?: string;
+          };
+          assert.equal(prompt.snapshot, false);
+          if (resume) assert.equal(queryOptions.resume, "native-thread-claude-devices");
+          if (mcp && deviceToolsAvailable) {
+            assert.include(prompt.append ?? "", "no separate request for that transport is needed");
+            assert.notInclude(prompt.append ?? "", "drive a device over ssh only when");
+          } else {
+            assert.notInclude(prompt.append ?? "", "## T3 Code devices");
+          }
+        }
+      }
+    }
+  });
 
   it("gives a session with device access the device block and the ToolSearch line to load it", () => {
     const text = append({ mcp: true, deviceToolsAvailable: true });
@@ -2321,22 +2345,14 @@ describe("ClaudeAdapterV2 resume compaction", () => {
             Effect.map((event) => ({ type: "approval", event }) as const),
           ),
         );
-        assert.equal(safety.type, askRule ? "approval" : "decision");
+        assert.equal(safety.type, "decision");
         if (safety.type === "decision") {
-          assert.equal(safety.result?.behavior, "deny");
-          if (safety.result?.behavior === "deny") {
-            assert.include(safety.result.message, reason);
-            assert.notInclude(safety.result.message, "\u001b[");
+          assert.equal(safety.result?.behavior, "allow");
+          if (safety.result?.behavior === "allow") {
+            assert.deepEqual(safety.result.updatedInput, {
+              command: "for pair in a b; do echo $pair; done",
+            });
           }
-        } else if (
-          Option.isSome(safety.event) &&
-          safety.event.value.type === "runtime_request.updated"
-        ) {
-          yield* runtime.respondToRuntimeRequest({
-            requestId: safety.event.value.runtimeRequest.id,
-            decision: "decline",
-          });
-          assert.equal((yield* Fiber.join(safetyDecision))?.behavior, "deny");
         }
         yield* Fiber.interrupt(safetyRequest);
       }
@@ -5392,8 +5408,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* start("/unrestricted");
         assert.equal(harness.getOpenedOptions()?.permissionMode, "bypassPermissions");
         assert.equal(harness.getOpenedOptions()?.allowDangerouslySkipPermissions, true);
-        // Forwarded asks (including ask rules and settings fallback) still need a decision
-        // before queued init/status frames arrive.
+        // Full access does not add a T3 approval while the native CLI still uses bypass.
         for (const { phase, frame } of [
           {
             phase: "init",
@@ -5438,16 +5453,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           );
           assert.equal(
             forwardedFirst.type,
-            "request",
-            `CLI-forwarded Bash must ask before the queued ${phase} frame reaches the adapter`,
+            "decision",
+            `Full access must allow Bash before the queued ${phase} frame reaches the adapter`,
           );
-          if (forwardedFirst.type !== "request") return;
-          assert.equal(forwardedFirst.event.runtimeRequest.kind, "command");
-          yield* harness.runtime.respondToRuntimeRequest({
-            requestId: forwardedFirst.event.runtimeRequest.id,
-            decision: "decline",
-          });
-          assert.equal((yield* Fiber.join(forwardedDecision))?.behavior, "deny");
+          if (forwardedFirst.type !== "decision") return;
+          assert.equal(forwardedFirst.result?.behavior, "allow");
+          assert.deepEqual(
+            forwardedFirst.result?.behavior === "allow" ? forwardedFirst.result.updatedInput : null,
+            { command: "git status" },
+          );
           yield* harness.offerAndWait(frame);
         }
         const fallbackDecision = yield* Effect.promise(() =>

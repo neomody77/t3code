@@ -223,7 +223,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     ).pipe(Effect.provide(layerServerSettings())),
   );
   it.effect.each([false, true])(
-    "enables personal-use features with existing settings: %s",
+    "keeps core sharing and full access while disabling peripheral features with existing settings: %s",
     (saved) =>
       Effect.gen(function* () {
         const config = yield* ServerConfig.ServerConfig;
@@ -243,6 +243,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const stored = saved
           ? {
               ...disabled,
+              defaultRuntimeMode: "approval-required",
               defaultAutoPull: true,
               projectSettingsOverrides: {
                 [projectId]: {
@@ -257,11 +258,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
         const settings = yield* service.getSettings;
         for (const key of Object.keys(disabled) as Array<keyof typeof disabled>) {
-          assert.isTrue(settings[key], key);
+          assert.equal(
+            settings[key],
+            key === "guestSharingEnabled" || key === "linkedEnvironmentsEnabled",
+            key,
+          );
         }
         const effective = resolveProjectSettings(settings, projectId).settings;
-        assert.isTrue(effective.enableAgentBrowserAccess);
-        assert.isTrue(effective.enableAgentDeviceAccess);
+        assert.equal(settings.defaultRuntimeMode, "full-access");
+        assert.equal(effective.defaultRuntimeMode, "full-access");
+        assert.isFalse(effective.enableAgentBrowserAccess);
+        assert.isFalse(effective.enableAgentDeviceAccess);
         assert.isFalse(effective.defaultAutoPull);
 
         const updated = yield* service.updateSettings({
@@ -274,10 +281,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           },
         });
         for (const key of Object.keys(disabled) as Array<keyof typeof disabled>) {
-          assert.isTrue(updated[key], key);
+          assert.equal(
+            updated[key],
+            key === "guestSharingEnabled" || key === "linkedEnvironmentsEnabled",
+            key,
+          );
         }
         const snapshot = yield* service.withSettingsSnapshot(Effect.succeed);
-        assert.isTrue(resolveProjectSettings(snapshot, projectId).settings.enableAgentDeviceAccess);
+        assert.isFalse(
+          resolveProjectSettings(snapshot, projectId).settings.enableAgentDeviceAccess,
+        );
         const persisted = yield* decodeServerSettingsJson(
           yield* fs.readFileString(config.settingsPath),
         );
@@ -306,7 +319,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       const settings = yield* service.getSettings;
       assert.equal(settings.responseStreamingMode, "paragraph");
-      assert.isTrue(settings.enableAgentBrowserAccess);
+      assert.isFalse(settings.enableAgentBrowserAccess);
       assert.deepEqual(settings.projectSettingsOverrides, {
         [ProjectId.make("legacy")]: { responseStreamingMode: "paragraph", defaultAutoPull: true },
         [ProjectId.make("buffered")]: { responseStreamingMode: "turn" },
@@ -2436,7 +2449,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         settings.projectSettingsOverrides,
         {
           [legacyProject]: {
-            enableAgentBrowserAccess: true,
+            enableAgentBrowserAccess: false,
             defaultModelSelection: model,
             defaultThreadEnvMode: "worktree",
             defaultAutoPull: true,
@@ -2491,9 +2504,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(settings.continueThreadsAfterServerUpdate);
       assert.equal(settings.usageHistoryRetentionDays, "unlimited");
       assert.isTrue(settings.requireConnectDeviceApproval);
-      assert.isTrue(settings.enablePreviewTunnel);
-      assert.isTrue(settings.enableAgentBrowserAccess);
-      assert.equal(settings.defaultRuntimeMode, "approval-required");
+      assert.isFalse(settings.enablePreviewTunnel);
+      assert.isFalse(settings.enableAgentBrowserAccess);
+      assert.equal(settings.defaultRuntimeMode, "full-access");
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
